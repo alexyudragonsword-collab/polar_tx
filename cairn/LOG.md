@@ -2,6 +2,14 @@
 
 本文件按倒序记录实质性进展——最新的一条在这行下面。每条保持简短，只写摘要和指针；结论沉淀进 `cairn/<topic>.md`。
 
+## 2026-12-11 · B8：outphasing / RF-DAC 的时钟与网格分开
+
+- 三个拓扑共用 `chain.hold_onto_grid`；outphasing 的 CFR 与分解在时钟上、两路各自保持共用网格 LO；RF-DAC 码在时钟上，新增 `RFDAC.noise_phase`。
+- 预设不再传 `update_oversampling=None`。默认（os 4）逐位不变：指纹 168/172，另 4 项只变报告里的网格说明。
+- numbers-move 只在显式 `oversampling > 4`：WiFi 320 噪声开 os 16 的 ACLR1，outphasing −60.13 → −53.96，RF-DAC −64.73 → −60.86 dBc。
+- 噪声关与 ex22 原来的手工保持一致（RF-DAC 逐位、outphasing 1e-15）；噪声开新量：ACLR1 偏保守 0.86 / 0.73 dB，per-tone EVM 收敛。
+- 新测试 5 条（替换原来断言 NotImplementedError 的那条），七种改坏各自变红。FIR 预设未分开。见 `cairn/wideband-grid.md` 新增一节、CHANGELOG；ROADMAP B8 删除。
+
 ## 2026-12-11 · pllsim 重新 pin 到 bc64cb2（analyze() 读 TDC 增益误差，polar_tx#28）
 
 - pll_simulator 拨一格审计（#83–#86）后来请；23 个 pllsim 文件统一 bc64cb2，正文变 5 个，`adpll.py` 三方合并无冲突。

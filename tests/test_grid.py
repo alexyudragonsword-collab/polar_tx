@@ -3,7 +3,8 @@
 default run alone, change nothing but the grid when the grid is refined --
 and the physics a finer grid shows: the hold's images at the level the
 sinc predicts, ACLR1 at the update instants pessimistic beyond the
-pre-registered tolerance, per-tone EVM converged."""
+pre-registered tolerance, per-tone EVM converged.  The polar chain first
+(E1), then outphasing and the RF-DAC, which hold the same way (B8)."""
 import numpy as np
 import pytest
 
@@ -11,7 +12,7 @@ from polartx.chain import advance
 from polartx.grid import (CONVERGED_HOLD, NOT_EVIDENCE, grid_disclaimer,
                           grid_verdict)
 from polartx.metrics.aclr_ext import aclr_multi
-from polartx.presets import nr_dtc, wifi_dtc, wifi_outphasing
+from polartx.presets import nr_dtc, wifi_dtc, wifi_outphasing, wifi_rfdac
 from polartx.vendor.padpd.metrics import evm_of_signal, psd
 
 #: ex22's tolerances (array_tx's for ACLR and EVM), not tuned here
@@ -146,23 +147,106 @@ def test_the_clock_must_divide_the_grid():
         wifi_dtc(bw=80e6, oversampling=6, update_oversampling=4)
 
 
-def test_outphasing_refuses_a_grid_finer_than_its_clock():
-    """The split is modeled for the polar chain; outphasing ties its clock
-    to the grid, and asked to hold it fails loudly instead of running half
-    the chain on each rate."""
-    p = wifi_outphasing(bw=80e6, oversampling=16, update_oversampling=4)
-    with pytest.raises(NotImplementedError):
-        _run(p, False, n_symbols=2)
-    p = wifi_outphasing(bw=80e6, oversampling=8)        # tied: runs
-    assert _run(p, False, n_symbols=2).fs == p.fs_bb
-    # the RF-DAC chain likewise
-    from polartx.cartesian import CartesianTX
-    from polartx.chain import ChainConfig
-    from polartx.rfdac import RFDAC, RFDACConfig
-    wf = wifi_dtc(bw=80e6, oversampling=16).make_waveform(n_symbols=2, seed=1)
-    ctx = CartesianTX(ChainConfig(f_clock=4 * 80e6), RFDAC(RFDACConfig()))
-    with pytest.raises(NotImplementedError):
-        ctx.run(wf, noise=False)
+# ---- the other two topologies hold the same way (ROADMAP B8)
+def _outph80(**kw):
+    return wifi_outphasing(bw=80e6, qam=1024, **kw)
+
+
+def _rfdac80(**kw):
+    return wifi_rfdac(bw=80e6, qam=1024, **kw)
+
+
+@pytest.mark.parametrize("make", [_outph80, _rfdac80])
+@pytest.mark.parametrize("noise", [False, True])
+def test_outphasing_and_rfdac_at_the_default_grid_are_the_tied_chain(make, noise):
+    """Giving these two the plan's 4x clock moves no default number: at
+    os 4 the clock is the grid, bit for bit the chain whose clock was tied
+    to it (their only behaviour until 2026-12)."""
+    a = _run(make(), noise, n_symbols=2)
+    b = _run(make(update_oversampling=None), noise, n_symbols=2)
+    assert np.array_equal(a.y, b.y)
+    assert a.grid_hold == 1 and "clock_hold" not in a.info
+
+
+@pytest.mark.parametrize("make", [_outph80, _rfdac80])
+def test_outphasing_and_rfdac_on_a_finer_grid_are_the_held_output(make):
+    """Noise off, the 16x grid on the 4x clock is the os-4 output held four
+    samples per update -- for outphasing the two held branches summed by
+    the combiner, which is the same thing to rounding (measured 1e-15) --
+    and the digital side is the os-4 one exactly: the decomposition's
+    angle, the DAC codes."""
+    r4 = _run(make(), False)
+    r16 = _run(make(oversampling=16), False)
+    assert r16.grid_hold == 4 and r16.fs == 4 * r4.fs
+    ref = advance(np.repeat(r4.y, 4), 1.5)
+    assert np.max(np.abs(r16.y - ref)) < 1e-12 * np.max(np.abs(ref))
+    if make is _outph80:
+        assert np.array_equal(r16.theta, r4.theta)
+        assert np.array_equal(r16.taps[1].phase_out, r4.taps[1].phase_out)
+    else:
+        assert np.array_equal(r16.i_code, r4.i_code)
+        assert np.array_equal(r16.q_code, r4.q_code)
+    # read at one resolution bandwidth on either grid, as PolarResult is
+    a4, a16 = r4.aclr()["upper_dbc"], r16.aclr()["upper_dbc"]
+    assert 0.0 < a4 - a16 < 2.0, (a4, a16)
+
+
+def test_the_two_outphasing_branches_share_one_lo_on_the_grid():
+    """With the DTC edge jitter off, the only random term is the LO, and
+    there is one LO: both held branches carry the same grid-rate phase, so
+    the combined output is the clean one rotated by it.  Two LO draws, or
+    an LO held with the code instead of running on the grid, break this."""
+    from dataclasses import replace
+    p = _outph80(oversampling=16, jitter_rms_s=0.0)
+    wf = p.make_waveform(n_symbols=2, seed=1)
+    clean = p.tx.run(wf, noise=False, seed=3).y
+    noisy = p.tx.run(wf, noise=True, seed=3).y
+    pm = p.tx.tx.phasemod
+    lo = type(pm)(replace(pm.cfg, lo_pn_seed=3))
+    _, pn = lo.noise_phase(wf.n // 4, wf.fs / 4, seed=3, m=4)
+    assert np.std(pn) > 0
+    assert np.allclose(noisy, clean * np.exp(1j * pn), rtol=0,
+                       atol=1e-9 * np.max(np.abs(clean)))
+
+
+def test_the_rfdac_noise_is_one_jitter_per_update_and_an_lo_on_the_grid():
+    """RFDAC.noise_phase is the DTC's contract: at m = 1 it is the draw
+    __call__ makes; on a finer grid the jitter stays one per update and
+    the LO below the clock's Nyquist is the update-rate sample bin for
+    bin, with the band above it filled, not zero."""
+    dac = _rfdac80().tx.rfdac
+    n, fs = 4096, 320e6
+    code = np.full(n, dac.cfg.full_scale_code)
+    j1, pn1 = dac.noise_phase(n, fs, seed=7, m=1)
+    j4, pn4 = dac.noise_phase(n, fs, seed=7, m=4)
+    noisy = dac(code, 0 * code, noise=True, seed=7, fs=fs)
+    clean = dac(code, 0 * code, noise=False)
+    assert np.allclose(noisy, clean * np.exp(1j * (j1 + pn1)), rtol=0, atol=1e-12)
+    assert np.std(j1) > 0 and np.array_equal(j1, j4) and pn4.size == 4 * n
+    lo = np.fft.rfft(pn1)[:n // 2]
+    assert np.allclose(np.fft.rfft(pn4)[:n // 2], 4 * lo,
+                       rtol=1e-9, atol=1e-9 * np.max(np.abs(lo)))
+    assert np.std(np.fft.rfft(pn4)[n // 2 + 1:]) > 0
+    # and the chain puts them where they act: the jitter on each update
+    # before the hold, the LO on the held output
+    p4, p16 = _rfdac80(), _rfdac80(oversampling=16)
+    c4 = _run(p4, False, n_symbols=2).y
+    r16 = _run(p16, True, n_symbols=2)
+    j, pn = dac.noise_phase(c4.size, p4.fs_bb, seed=3, m=4)
+    ref = advance(np.repeat(c4 * np.exp(1j * j), 4), 1.5) * np.exp(1j * pn)
+    assert np.max(np.abs(r16.y - ref)) < 1e-12 * np.max(np.abs(ref))
+
+
+@pytest.mark.parametrize("make", [_outph80, _rfdac80])
+def test_the_other_topologies_read_the_same_way_at_os4(make):
+    """ex22's finding holds for outphasing and the RF-DAC too, noise on:
+    ACLR1 at the update instants is pessimistic beyond the tolerance,
+    os 16 is converged, per-tone EVM is converged at os 4."""
+    s = {k: _readings(make(oversampling=k), noise=True) for k in (4, 16, 32)}
+    v = grid_verdict(s, TOL)
+    assert v["aclr1"]["d_base"] > TOL["aclr1"]
+    assert v["aclr1"]["base_ok"] is False and v["aclr1"]["ref_ok"] is True
+    assert v["evm_tone"]["base_ok"] is True and v["evm_tone"]["ref_ok"] is True
 
 
 def test_the_report_says_whether_the_grid_converged():
@@ -171,8 +255,19 @@ def test_the_report_says_whether_the_grid_converged():
     assert "采样网格未收敛" in held["zh"] and "not evidence" in held["en"]
     p16 = _wifi80(oversampling=4 * CONVERGED_HOLD)
     assert grid_disclaimer(p16.tx, p16.fs_bb)["converged"] is True
-    tied = grid_disclaimer(wifi_outphasing(bw=80e6).tx, 320e6)
+    # outphasing and the RF-DAC hold like the polar chain; a clock left on
+    # the grid, and the FIR chain whose clock is its grid, are "tied"
+    for make in (wifi_outphasing, wifi_rfdac):
+        d = grid_disclaimer(make(bw=80e6).tx, 320e6)
+        assert d["converged"] is False and d["zh"] == held["zh"]
+        p16 = make(bw=80e6, oversampling=4 * CONVERGED_HOLD)
+        assert grid_disclaimer(p16.tx, p16.fs_bb)["converged"] is True
+    tied = grid_disclaimer(wifi_outphasing(bw=80e6, update_oversampling=None).tx,
+                           320e6)
     assert tied["converged"] is False and "tied" in tied["en"]
+    from polartx.presets import bench_wifi7_mlo_fir_borokhovich26
+    fir = bench_wifi7_mlo_fir_borokhovich26()
+    assert "tied" in grid_disclaimer(fir.tx, fir.fs_bb)["en"]
     from polartx.presets import ble_1m_adpll
     p = ble_1m_adpll()
     assert grid_disclaimer(p.tx, p.fs_bb) is None

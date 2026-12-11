@@ -129,8 +129,9 @@ class OutphasingResult:
     ``taps`` keeps each branch's ``PolarResult`` exactly as a single-chain
     run would return it (their ``env_code`` is the constant full code, their
     ``phase_out`` the modulated φ±θ), so a branch can be inspected on its
-    own.  ``theta`` is the decomposition's outphasing angle [rad] on the
-    baseband grid — ``theta_stats()`` summarizes it, and ``frac_gt80`` is
+    own.  ``theta`` is the decomposition's outphasing angle [rad] at the
+    update clock (the waveform's grid, unless ``ChainConfig.f_clock`` is
+    below it) — ``theta_stats()`` summarizes it, and ``frac_gt80`` is
     the single number that says how hard this waveform is for outphasing.
 
     Scored with the SAME scalar equalization as ``PolarResult`` (the
@@ -141,7 +142,7 @@ class OutphasingResult:
     y: np.ndarray
     fs: float
     wf: Waveform
-    theta: np.ndarray                  # outphasing angle [rad], per sample
+    theta: np.ndarray                  # outphasing angle [rad], per update
     taps: tuple                        # (PolarResult branch 1, PolarResult branch 2)
     combiner: OutphasingCombiner
     info: dict = field(default_factory=dict)
@@ -155,6 +156,11 @@ class OutphasingResult:
         (``env_cmd``/``env_code``) are the constant full code and must not
         be read as the composite envelope — use ``theta`` for that."""
         return replace(self.taps[0], y=self.y)
+
+    @property
+    def grid_hold(self) -> int:
+        """Grid samples per update (1 when the grid is the clock)."""
+        return self.taps[0].grid_hold
 
     def evm(self, equalize: str = "scalar", **kw):
         """Constellation EVM of the combined output (scalar-equalized by
@@ -268,24 +274,30 @@ class OutphasingTX:
         phase-noise sample is common to both (one LO, ``shared_lo``).
         """
         c = self.tx.cfg
-        if c.f_clock is not None and clock_hold(wf.fs, c.f_clock) > 1:
-            # the decomposition and the combiner would run on the grid
-            # while each branch holds at the clock: not one hardware
-            raise NotImplementedError(
-                "outphasing on a grid finer than its update clock is not "
-                "modeled; run it with the clock on the grid "
-                "(update_oversampling=None), cairn/wideband-grid.md")
         info: dict = {}
-        x = wf.x
+        per_update = 1 if c.f_clock is None else clock_hold(wf.fs, c.f_clock)
+        # CFR and the decomposition are digital: they run at the update
+        # clock, on the samples at the update instants
+        x = wf.x[::per_update]
         if c.cfr_papr_db is not None:
-            x = cfr_clip_filter(x, c.cfr_papr_db, wf.fs, wf.bw)
+            x = cfr_clip_filter(x, c.cfr_papr_db, wf.fs / per_update, wf.bw)
             info["cfr_papr_db"] = c.cfr_papr_db
         a_max = self.a_max(x)
         s1, s2, theta = outphasing_decompose(x, a_max)
         btx = self._branch_chain(seed)
-        r1 = btx.run(replace(wf, x=s1), noise=noise, seed=seed)
-        r2 = btx.run(replace(wf, x=s2), noise=noise, seed=seed + 1)
+        # Each branch command back on the waveform's grid, one value per
+        # update: the branch chain (same f_clock) reads exactly these at
+        # its update instants, holds its own output onto the grid with its
+        # own edge jitter and the shared LO on it, and the combiner -- an
+        # analog network -- sums the two held branches there.
+        r1 = btx.run(replace(wf, x=np.repeat(s1, per_update)), noise=noise,
+                     seed=seed)
+        r2 = btx.run(replace(wf, x=np.repeat(s2, per_update)), noise=noise,
+                     seed=seed + 1)
         y = self.combiner.combine(r1.y, r2.y)
+        if per_update > 1:
+            info["clock_hold"] = per_update
+            info["f_clock"] = wf.fs / per_update
         info["a_max"] = a_max
         info["shared_lo"] = self.shared_lo
         info["theta"] = theta_stats(theta)

@@ -19,6 +19,11 @@ architecture-agnostic part of it:
   applies it, so all topologies see the identical waveform.
 - ``fs_scale_fixed`` — pins the per-axis DAC full scale across runs, the
   same role it has for the polar envelope; ``None`` = this burst's peak.
+- ``f_clock`` — the DAC's update clock when the waveform's grid is finer
+  than it, with ``PolarTX``'s meaning: CFR, full scale and the two codes
+  are computed on every ``fs/f_clock``-th sample, the DAC output is
+  zero-order held onto the grid, clock jitter is one draw per update and
+  the LO phase noise is on the grid (``RFDAC.noise_phase``).
 
 Everything else in ``ChainConfig`` describes an envelope or a phase path
 this chain does not have and is IGNORED: ``env_skew_s``, ``env_floor``,
@@ -39,11 +44,11 @@ phase taps genuinely do not exist here.
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
 
-from .chain import ChainConfig, clock_hold
+from .chain import ChainConfig, clock_hold, hold_onto_grid
 from .rfdac import RFDAC
 from .vendor.padpd.cfr import cfr_clip_filter
 from .vendor.padpd.metrics import aclr, check_mask, evm_of_signal, psd
@@ -78,6 +83,8 @@ class CartesianResult:
     y: np.ndarray
     fs: float
     wf: Waveform
+    # at the DAC clock: every ``info["clock_hold"]``-th grid sample when
+    # ``ChainConfig.f_clock`` is below the grid
     i_code: np.ndarray
     q_code: np.ndarray
     rfdac: RFDAC
@@ -99,9 +106,16 @@ class CartesianResult:
         from .metrics.ble_metrics import phase_evm
         return phase_evm(self.y, self.wf)
 
+    @property
+    def grid_hold(self) -> int:
+        """Grid samples per update (1 when the grid is the clock)."""
+        return int(self.info.get("clock_hold", 1))
+
     def aclr(self):
-        """Adjacent-channel leakage vs this waveform's channel bandwidth."""
-        return aclr(self.y, self.fs, self.wf.bw)
+        """Adjacent-channel leakage vs this waveform's channel bandwidth,
+        at the update-rate grid's resolution bandwidth on any grid (the FFT
+        grows with ``grid_hold``, as in ``PolarResult.aclr``)."""
+        return aclr(self.y, self.fs, self.wf.bw, nfft=4096 * self.grid_hold)
 
     def psd(self, nfft: int = 4096):
         """Welch PSD ``(f, p_db)`` of the chain output."""
@@ -158,12 +172,12 @@ class CartesianTX:
         deterministic and always apply.
         """
         c = self.cfg
-        if c.f_clock is not None and clock_hold(wf.fs, c.f_clock) > 1:
-            raise NotImplementedError(
-                "the RF-DAC on a grid finer than its update clock is not "
-                "modeled; run it with the clock on the grid, "
-                "cairn/wideband-grid.md")
         info: dict = {"ignored": list(self.ignored)}
+        wf_grid = wf
+        per_update = 1 if c.f_clock is None else clock_hold(wf.fs, c.f_clock)
+        if per_update > 1:
+            # the DAC sees the samples at its update instants
+            wf = replace(wf, x=wf.x[::per_update], fs=wf.fs / per_update)
         x = wf.x
         if c.cfr_papr_db is not None:
             x = cfr_clip_filter(x, c.cfr_papr_db, wf.fs, wf.bw)
@@ -177,8 +191,19 @@ class CartesianTX:
                     else float(max(np.abs(x.real).max(), np.abs(x.imag).max())))
         i_code = self.rfdac.encode(x.real / fs_scale)
         q_code = self.rfdac.encode(x.imag / fs_scale)
-        y = self.rfdac(i_code, q_code, noise=noise, seed=seed, fs=wf.fs) * fs_scale
+        if per_update == 1:
+            y = self.rfdac(i_code, q_code, noise=noise, seed=seed, fs=wf.fs) * fs_scale
+        else:
+            # the deterministic output at the clock, held onto the grid; the
+            # jitter rotates each update, the LO the held output
+            y = self.rfdac(i_code, q_code, noise=False) * fs_scale
+            jit = pn = None
+            if noise:
+                jit, pn = self.rfdac.noise_phase(y.size, wf.fs, seed, m=per_update)
+            y = hold_onto_grid(y, per_update, jit, pn)
+            info["clock_hold"] = per_update
+            info["f_clock"] = wf.fs
         info["fs_scale"] = fs_scale
         info["backoff_db"] = self.rfdac.average_efficiency(i_code, q_code)["backoff_db"]
-        return CartesianResult(y=y, fs=wf.fs, wf=wf, i_code=i_code,
+        return CartesianResult(y=y, fs=wf_grid.fs, wf=wf_grid, i_code=i_code,
                                q_code=q_code, rfdac=self.rfdac, info=info)

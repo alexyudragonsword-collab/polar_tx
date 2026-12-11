@@ -57,12 +57,18 @@ CONVERGED_NOTE = {
 
 
 def _chain(tx: Any) -> tuple[Any, Any, bool]:
-    """(chain config, phase modulator, is the polar chain itself) of a
-    polar chain or one of the topologies that wrap one."""
+    """(chain config, phase modulator, does this topology hold its output
+    onto a grid finer than ``f_clock``) of a chain.  The polar, outphasing
+    and RF-DAC chains do; the dual-tap FIR chain's clock is its grid."""
+    from .cartesian import CartesianTX
+    from .chain import PolarTX
+    from .outphasing import OutphasingTX
     inner = getattr(tx, "tx", None)            # outphasing / FIR wrap a PolarTX
     if inner is not None and hasattr(inner, "cfg"):
-        return inner.cfg, getattr(inner, "phasemod", None), False
-    return getattr(tx, "cfg", None), getattr(tx, "phasemod", None), True
+        return (inner.cfg, getattr(inner, "phasemod", None),
+                isinstance(tx, OutphasingTX))
+    return (getattr(tx, "cfg", None), getattr(tx, "phasemod", None),
+            isinstance(tx, (PolarTX, CartesianTX)))
 
 
 def grid_disclaimer(tx: Any, fs: float) -> dict | None:
@@ -73,14 +79,14 @@ def grid_disclaimer(tx: Any, fs: float) -> dict | None:
     ``fs`` is the grid the output was read on (``PolarResult.fs``)."""
     from .chain import clock_hold
     from .phasemod.adpll_tp import ADPLLTwoPoint
-    cfg, pm, polar = _chain(tx)
+    cfg, pm, holds = _chain(tx)
     if cfg is None or isinstance(pm, ADPLLTwoPoint):
         return None
     f_clock = getattr(cfg, "f_clock", None)
     hold = 1 if f_clock is None else clock_hold(fs, f_clock)
     if hold >= CONVERGED_HOLD:
         return {"id": "grid", "converged": True, **CONVERGED_NOTE}
-    key = "held" if (polar and f_clock is not None) else "tied"
+    key = "held" if (holds and f_clock is not None) else "tied"
     return {"id": "grid", "converged": False, **DISCLAIMERS[key]}
 
 

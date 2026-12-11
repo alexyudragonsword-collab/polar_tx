@@ -213,23 +213,6 @@ def series(make, bw, *, view, noise, dpd):
     return res
 
 
-def held_series(make, bw):
-    """View P for the chains the clock / grid split is not modeled for
-    (outphasing, RF-DAC), noise off: the os-4 run zero-order held by hand,
-    advanced by the hold's group delay."""
-    p4 = make()
-    wf4 = p4.make_waveform(n_symbols=N_SYMBOLS, seed=SEED_WF)
-    clean = p4.tx.run(wf4, noise=False, seed=SEED_RUN).y
-    res = {}
-    for k in OS:
-        m = k // BASE_OS
-        wf = make(oversampling=k).make_waveform(n_symbols=N_SYMBOLS,
-                                                seed=SEED_WF)
-        y = advance(np.repeat(clean, m), (m - 1) / 2.0)
-        res[k] = metrics(y, wf.fs, wf, bw, 0.98 * wf4.fs / 2, k)
-    return res
-
-
 def check_against_hand_held(make):
     """The library's view P equals the hand-made one (noise off)."""
     p4 = make()
@@ -280,9 +263,12 @@ if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     results = {"tolerance_db": TOL_DB, "ref_os": REF_OS, "check_os": CHECK_OS,
                "cases": {}}
-    err = check_against_hand_held(CASES["WiFi 320 MHz 1024-QAM"][0])
-    print(f"view P vs the hand-held os-4 run (noise off): {err:.1e}")
-    results["hand_held_check"] = err
+    results["hand_held_check"] = {}
+    for name, make in (("polar", CASES["WiFi 320 MHz 1024-QAM"][0]),
+                       *((n.split()[0], m) for n, (m, _) in OTHER.items())):
+        err = check_against_hand_held(make)
+        print(f"view P vs the hand-held os-4 run (noise off), {name}: {err:.1e}")
+        results["hand_held_check"][name] = err
     for name, (make, bw) in CASES.items():
         for dpd in (False, True):
             for noise in (False, True):
@@ -296,10 +282,10 @@ if __name__ == "__main__":
                series(make, bw, view="P", noise=True, dpd=None))
     for name, (make, bw) in OTHER.items():
         for noise in (False, True):
-            record(results, f"{name} | noise {'on' if noise else 'off'} | view T",
-                   series(make, bw, view="T", noise=noise, dpd=None))
-        record(results, f"{name} | noise off | view P (held by hand)",
-               held_series(make, bw))
+            for view in ("T", "P"):
+                record(results, f"{name} | noise {'on' if noise else 'off'} | "
+                                f"view {view}",
+                       series(make, bw, view=view, noise=noise, dpd=None))
     results["inventory"] = inventory()
     with open(os.path.join(OUT, "ex22_grid.json"), "w") as fh:
         json.dump(results, fh, indent=1)

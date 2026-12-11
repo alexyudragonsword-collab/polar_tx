@@ -526,12 +526,13 @@ def wifi_outphasing(bw: float = 160e6, qam: int = 1024, *,
     the polar reference chain only — outphasing has no envelope path, see
     ``outphasing`` module docstring.
 
-    The update clock follows the grid here (``update_oversampling=None``):
-    the clock / grid separation is modeled for the polar chain only, so
-    raising ``oversampling`` on this preset still clocks the branches
-    faster (cairn/wideband-grid.md).
+    The update clock is ``wifi_dtc``'s (``update_oversampling``, 4x by
+    default): on a finer grid the CFR and the decomposition run at the
+    clock, each branch holds its own output onto the grid, and the
+    combiner sums the held branches there (cairn/wideband-grid.md).
+    Until 2026-12 the clock followed the grid on this preset;
+    ``update_oversampling=None`` is that.
     """
-    kw.setdefault("update_oversampling", None)
     base = wifi_dtc(bw=bw, qam=qam, **kw)
     if combiner is None:
         combiner = OutphasingCombiner(mode="chireix")
@@ -580,10 +581,12 @@ def wifi_rfdac(bw: float = 160e6, qam: int = 1024, *, n_bits: int = 12,
     ``ChainConfig`` (``cfr_papr_db``) plus ``env_skew_s`` — so a skew
     someone passes here is warned about by ``CartesianTX`` rather than
     silently dropped, while the polar preset's own envelope defaults
-    (hole punching) are not carried across.  The DAC clock follows the
-    grid (``update_oversampling=None``), as in ``wifi_outphasing``.
+    (hole punching) are not carried across.  The DAC clock is the plan's
+    update clock (``update_oversampling``, 4x by default), as in
+    ``wifi_outphasing``: on a finer grid the codes are held between
+    updates.  ``update_oversampling=None`` ties it to the grid, the
+    behaviour until 2026-12.
     """
-    kw.setdefault("update_oversampling", None)
     base = wifi_dtc(bw=bw, qam=qam, **kw)
     c = base.tx.cfg
     if rfdac is None:
@@ -599,7 +602,8 @@ def wifi_rfdac(bw: float = 160e6, qam: int = 1024, *, n_bits: int = 12,
                             lo_pn=getattr(pm_cfg, "lo_pn", None),
                             lo_loop_bw=float(getattr(pm_cfg, "lo_loop_bw", 200e3)))
     ctx = CartesianTX(ChainConfig(cfr_papr_db=c.cfr_papr_db,
-                                  env_skew_s=c.env_skew_s), RFDAC(rfdac))
+                                  env_skew_s=c.env_skew_s,
+                                  f_clock=c.f_clock), RFDAC(rfdac))
     return CartesianTxPreset(cartesian_tx=ctx, polar_tx=base.tx,
                              fs_bb=base.fs_bb, make_waveform=base.make_waveform)
 
