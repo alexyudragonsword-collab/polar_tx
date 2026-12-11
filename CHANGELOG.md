@@ -10,6 +10,32 @@ release 分组。
 
 ## 未发布 / Unreleased
 
+### 重新 pin vendored pllsim：3d8611f → bc64cb2（analyze() 读 TDC 增益误差，polar_tx#28，2026-12-11）
+
+- **为什么**：pll_simulator 把每个配置字段拨一格做了审计（pll_simulator#83），修了两批（#84、#85，#86 更正
+  #85 只算到 16 次谐波）。被拷文件里变了 5 个，上游来请本仓跟。
+- **改了什么**：
+  - 23 个 pllsim 文件统一到 bc64cb2（issue 只要求动 5 个的头注释；统一是为了子树只有一个 pin，CI 只检出一个提交）。
+    正文变了的 5 个：`arch/adpll.py`、`arch/base.py`、`core/boundaries.py`、`core/engine.py`、`core/tdcspurs.py`。
+  - `adpll.py` 按三方合并（base 3d8611f）叠上上游改动，无冲突，本仓扩展部分前后相同；manifest 记新的正文哈希。
+    `arch/frac.py` 的来源 `cppll.py` 改了，但没碰 `FracConfig`，只动头注释。
+  - CI 按全 SHA 检出 bc64cb2。
+- **数字一个不动（指纹逐位不变）**：本仓所有预设的 `tdc.gain_error` 都是 0。172/172 相同：ADPLL `analyze()` 12、
+  `simulate()` 36（噪声开 / 关、带调制）、链路报告 58（18 个预设 × 噪声 × DPD × event）、其余 GUI 页 8、
+  RTL / dp-cal 导出 58 个文件；`notes` 也相同；22 个示例输出相同。
+- **设了增益误差才看得出来**：LTE-20 环路 +0.05，`analyze()` 噪声 189.1 → 207.3 fs，另有锯齿谱线 449.9 fs，
+  平方和 495.3 fs 对 `simulate()` 489.7 fs（以前 `analyze()` 完全不读这个字段）。polartx 没有旋钮能设它。
+- **本仓扩展补了同类缺口**：上游把"只给 `mod_dp_gain` 不给 `mod_freq`"改成抛 `TypeError`。本仓的
+  `mod_freq_dp` 单独给时也会被内核悄悄丢掉，现在同样抛 `TypeError`。
+- **新测试**（`tests/test_adpll_tp.py`）：
+  - LTE-20 上 ±0.05 的增益误差，`analyze()` 的噪声 ⊕ 谱线与 `simulate()` 相差 5 % 以内（实测约 1 %）。
+    旧副本上是 189 对 490 fs，变红（已试）。
+  - 只给 `mod_freq_dp` 抛 `TypeError`；去掉那条检查，测试变红（已试）。
+- **已知限度**（见 `cairn/adpll-event-engine.md`）：EDGE 预设落在有理信道上，event 引擎的抖动随 TDC 码沿位置
+  摆动（20 ps 2074.5 fs、21 ps 1844.0 fs，`analyze()` 都在 2103–2109 fs）。本仓 EDGE 预设走 `response`，
+  发布的数不受影响。
+- 另：AGENTS.md / CONTRIBUTING.md 的 GitHub 工具说明更正为 `gh api` REST（内置 GitHub MCP 已下线）。
+
 ### 重新 pin vendored pllsim：5564c64 → 3d8611f（扣除式 TDC dither，polar_tx#26，2026-11-18）
 
 - **为什么**：fmcw_radar 要用 pll_simulator#80 的扣除式 TDC dither（PR #81 / #82）。它的 pllsim

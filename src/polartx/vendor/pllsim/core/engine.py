@@ -1,4 +1,4 @@
-# Vendored from pll_simulator@3d8611f: src/pllsim/core/engine.py
+# Vendored from pll_simulator@bc64cb2: src/pllsim/core/engine.py
 # Adapted-copy policy: see src/polartx/vendor/__init__.py
 """Reference-edge-driven simulation engine.
 
@@ -87,10 +87,17 @@ def postprocess(sim: SimResult, settle_frac: float = 0.25,
         d = np.diff(ph)
         early, late = float(np.std(d[:half])), float(np.std(d[half:]))
         if early > 1.3 * max(late, 1e-30):
+            # late is exactly 0 when a noise-free run settles completely
+            # inside the window: the condition above was guarded for that and
+            # this ratio was not, so the one run this note is for crashed
+            # with ZeroDivisionError instead of getting it (dial audit, DIV0)
+            how = (f"{early / late:.1f}x larger in the first half of the "
+                   "analysed window than the second") if late > 0.0 else \
+                ("nonzero in the first half of the analysed window and "
+                 "exactly zero in the second")
             sim.notes.append(
-                f"still settling: cycle-to-cycle phase error is {early / late:.1f}x "
-                "larger in the first half of the analysed window than the "
-                "second — the jitter below includes an acquisition/calibration "
+                f"still settling: cycle-to-cycle phase error is {how} — the "
+                "jitter below includes an acquisition/calibration "
                 "transient. Run more cycles.")
     if ph.size >= 2048:
         from .boundaries import NYQ_FRACTION, jitter_band_clipped

@@ -5,7 +5,7 @@ summary: "ADPLL 两点调制的 event（逐参考周期）引擎：B1 的真因�
 tags: [polartx, adpll, event 引擎, tdc, 两点调制, vendor, fmcw_radar]
 contains: [decision, pitfall, lesson, experience]
 created: "2026-11-12"
-updated: "2026-11-18（pllsim 3d8611f：扣除式 TDC dither）"
+updated: "2026-12-11（pllsim bc64cb2：analyze() 读 TDC 增益误差；EDGE 有理信道的限度）"
 related: [history-inventory.md, static-gates-and-refactor.md]
 authoring_mode: ai_generated
 ---
@@ -112,3 +112,38 @@ fmcw_radar 要用 pll_simulator#80 的扣除式 TDC dither（60 GHz 档 12.2 ps 
 - **与本仓扩展的配合（新测试钉住）**：dither 在形成相位误差之前就从码里扣掉，`dp_cal` 读的是扣除后的误差。
   BLE 预设 2 LSB：相位误差 5.23 → 5.55 mrad（不扣除的话 dither 本身就有 89 mrad）；5 % 失配下在线 `dp_cal`
   照样收敛（1.05 → 1.0016）。2 LSB 起那条新提示消失，与上游说法一致。把扣除那一行去掉，测试变红（已试）。
+
+## TDC 增益误差进了 analyze()（2026-12-11，polar_tx#28，decision / pitfall）
+
+pll_simulator 把每个配置字段拨一格做了审计（#83），修了两批（#84、#85，#86 更正 #85 的谐波截断），
+整棵子树 3d8611f → bc64cb2。被拷文件里变了 5 个：`arch/adpll.py`、`arch/base.py`、`core/boundaries.py`、
+`core/engine.py`、`core/tdcspurs.py`；`adpll.py` 照旧三方合并（base 3d8611f），无冲突，本仓扩展的
+110 行差异前后不变。`arch/frac.py` 的来源 `cppll.py` 也变了，但没碰 `FracConfig`，只动头注释。
+
+- **默认逐位不变**：本仓所有预设的 `tdc.gain_error` 都是 0。指纹 172/172 相同（ADPLL `analyze()` 12、
+  `simulate()` 36、链路报告 58〔18 个预设 × 噪声 × DPD × event〕、其余 GUI 页 8、RTL / dp-cal 导出 58），
+  `notes` 也相同；22 个示例输出相同。
+- **设了增益误差才看得出来**（本仓副本实测，与 issue 逐位一致）：LTE-20 环路 +0.05，`analyze()` 噪声
+  189.1 → 207.3 fs（多了 `tdc_gain_wrap` 一项），`spurs_analytic` 多出锯齿谱线 449.9 fs（列出的最强 16 条
+  占 439.3 fs），平方和 495.3 fs，`simulate()` 489.7 fs（400k 周期）。BLE：1779.9 ⊕ 59.5 对 1804.0 fs。
+  `analyze()` 描述的是**未校准**的环路，`simulate(tdc_cal=...)` 能把谱线校掉。新测试钉住"噪声 ⊕ 谱线 ≈
+  时域"（两个符号各差约 1 %），旧副本上它是 189 对 490 fs，测试变红（已试）。
+- **本仓看不到它**：polartx 没有任何旋钮能把 ADPLL 的 TDC `gain_error` 设成非零（库里的 `gain_error` 都是
+  DTC 开环的或两点 dp 增益的）。自己搭 `ADPLLConfig` 的人在 `response` 模式下会拿到 wrap 噪声，但拿不到
+  锯齿谱线——这与"`response` 模式不能背书杂散结论"是同一条边界。
+- **同类缺口顺手补上（decision）**：上游这轮把"只给 `mod_dp_gain` 不给 `mod_freq`"从悄悄忽略改成
+  `TypeError`。本仓扩展里也有一个：内核用 `mod_freq is not None` 决定两个注入点开不开，只给 `mod_freq_dp`
+  会得到一次没有调制的运行而不报错。现在同样抛 `TypeError`；唯一的调用点 `phasemod/adpll_tp.py` 总是两个都给。
+
+两处限度（pitfall，都在本仓环路上量过，上游目前没修，记在 pll_simulator 的 `cairn/cross-domain.md`）：
+
+1. **LTE-20 上弱谱线 `analyze()` 偏高**：最强两条与时域差 ≤ 0.6 dB、前五条 ≤ 1.4 dB，但 −64 dBc 以下时域
+   低 2–8 dB；合计抖动差 1.2 %，不受影响。原因未确认（issue 实测，本仓未复测逐条谱线）。
+2. **EDGE 预设正好在有理信道上，与增益误差无关**：`bench_edge_polar_staszewski05` 的 FCW = 925/13
+   （71.1538），20 ps TDC 每周期 27 个码。event 引擎的抖动随码沿位置大幅摆动，`analyze()` 不动（本仓副本
+   实测，400k 周期、seed 1）：20 ps 2074.5 fs、21 ps 1844.0、增益误差 +0.05 836.8、−0.05 1714.8；
+   `analyze()` 四种都是 2103–2109 fs；FCW 挪 0.01 后 2049.8 对 2102.8，两域一致。没有边界标志提示这种情况。
+   **本仓发布的 EDGE 数不受影响**：这个预设走 `response` 模式（噪声取自 `analyze()`），ex11 的 DEVM 2.0 %
+   是线性模型给的。把它切到 `event` 才会落进这个坑；默认 20 ps 恰好落在两域一致的那一点上，是巧合，不是验证。
+
+fmcw_radar 经本仓拿 pllsim，要不要跟着重新 pin 由它自己定。

@@ -2,8 +2,9 @@
 
 polartx is self-contained: the phase-path engine comes from
 ``alexyudragonsword-collab/pll_simulator`` (package ``pllsim``, every file
-at commit 3d8611f since 2026-11-18 -- the subtractive TDC dither, merged
-three-way into polartx's extended ``arch/adpll.py``; 5564c64 from 2026-11-12,
+at commit bc64cb2 since 2026-12-11 -- the dial audit's fixes, analyze()
+reading tdc.gain_error, merged three-way into polartx's extended
+``arch/adpll.py``; 3d8611f from 2026-11-18, 5564c64 from 2026-11-12,
 and before that ``arch/adpll.py`` and ``arch/frac.py`` were held at
 d7be4712 until the dp_cal hook moved into the kernel) and
 the waveform/metrics/PA infrastructure from
@@ -27,6 +28,8 @@ Each file carries a header naming its origin.  Copies are verbatim except:
   way upstream's TDC-period and Kdco calibrators run; trace in
   cal_traces['dp_gain']).  Defaults reproduce upstream bit for bit, and the
   compiled and interpreted paths agree bit for bit with the hook in use.
+  ``mod_freq_dp`` without ``mod_freq`` raises, as upstream's
+  ``mod_dp_gain`` does: the kernel gates both points on ``mod_freq``.
 - ``padpd`` subpackage ``__init__`` files are reduced to the vendored
   subset (no OpenDPD compat / neural / DDR-Volterra / reference-PA / I/Q
   front-end modules); ``pa/__init__.py``'s ``load_model`` registry lists
