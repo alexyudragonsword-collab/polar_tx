@@ -77,7 +77,7 @@ assert -36.0 < res.evm().db < -30.0     # ✓ 落在 Degani'24 的公布类别�
 文件头必须带出处：
 
 ```python
-# Vendored from pll_simulator@3d8611f: src/pllsim/arch/adpll.py
+# Vendored from pll_simulator@bc64cb2: src/pllsim/arch/adpll.py
 ```
 
 `tools/vendor_check.py` 把每个文件分成四类，CI 的 `vendor-drift` job 每次
@@ -186,7 +186,9 @@ DCO 周期**（计数器数整周期，TDC 只读小数部分；量程不够就�
   （CI 的 `examples` job 会跑全部）。
 - 提交信息写**为什么**，不写**改了哪些文件**（diff 已经说了后者）。
 - 新物理效应/新指标 = 新测试。CI 的 `test` 矩阵覆盖多平台多 Python 版本。
-- GitHub 操作走 `mcp__github__*` MCP 工具；这个环境里**没有 `gh` CLI**。
+- GitHub 操作走 `gh api` REST（PR、issue、评论、`commits/{sha}/check-runs` 看 CI）；GraphQL 被拒，
+  所以 `gh pr` / `gh issue` 这类子命令用不了。（2026-12-11 起；此前走 `mcp__github__*` MCP 工具、
+  环境里没有 `gh`，那套内置 MCP 已下线。）
 
 ## 8. 代码风格 / Style
 

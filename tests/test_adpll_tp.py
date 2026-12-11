@@ -213,3 +213,49 @@ def test_online_dp_cal_converges_with_tdc_dither_on():
     r = p.tx.run(p.make_waveform(n_bits=600, seed=5), noise=True, seed=3)
     tr = r.info["phasemod"]["sim"].cal_traces["dp_gain"]
     assert abs(np.mean(tr[-len(tr) // 10:]) - 1.0) < 0.01
+
+
+# ---- TDC gain error (pll_simulator#85/#86, pinned bc64cb2)
+def test_analyze_reads_the_tdc_gain_error_and_agrees_with_simulate():
+    """Until bc64cb2 analyze() never read tdc.gain_error: on the LTE-20
+    loop (a fractional channel) a 5 % error made simulate() read 490 fs
+    while analyze() still said 189 fs of noise and listed no lines.  Now
+    the budget carries the wrap noise and spurs_analytic the sawtooth, and
+    noise (+) lines is the time domain's jitter.  Line jitter uses the
+    convention of analyze()'s own note, 2*10^(dBc/20) rad peak per pair;
+    the 16 listed lines are 95 % of the line power (439 of the 450 fs the
+    note sums over all of them).  Measured, 100k
+    cycles: +0.05 -> 485.7 vs 491.0 fs, -0.05 -> 524.7 vs 529.3 fs."""
+    import math
+    from dataclasses import replace
+
+    from polartx.presets import lte20_adpll
+    from polartx.vendor.pllsim.arch.adpll import ADPLL
+    c = lte20_adpll(mode="event").tx.phasemod.pll.cfg
+    lo, hi = c.int_band
+    for ge in (0.05, -0.05):
+        pll = ADPLL(replace(c, tdc=replace(c.tdc, gain_error=ge)))
+        a = pll.analyze()
+        assert "tdc_gain_wrap" in a.pn_breakdown
+        lines = [(float(k.split("@")[1][:-2]), dbc)
+                 for k, dbc in a.spurs_analytic.items()
+                 if k.startswith("frac_spur@")]
+        var = sum((2.0 * 10.0 ** (dbc / 20.0)) ** 2 / 2.0
+                  for off, dbc in lines if lo <= off <= hi)
+        line_fs = math.sqrt(var) / (2 * math.pi * c.fout) * 1e15
+        sim = pll.simulate(100_000, seed=1)
+        rss = math.hypot(a.jitter_fs, line_fs)
+        assert abs(rss / sim.jitter_fs - 1.0) < 0.05      # measured 1.1 %
+
+
+def test_a_direct_point_trajectory_alone_is_refused():
+    """mod_freq_dp is polartx's extension: the direct point's own copy of
+    mod_freq.  The kernel gates both points on mod_freq, so passing
+    mod_freq_dp alone used to return an unmodulated run without a word --
+    the same silent drop upstream closed for mod_dp_gain in bc64cb2."""
+    import pytest
+    pll = ble_1m_adpll(mode="event").tx.phasemod.pll
+    mf = np.full(2000, 100e3)
+    with pytest.raises(TypeError, match="mod_freq_dp"):
+        pll.simulate(2000, noise=False, mod_freq_dp=mf)
+    pll.simulate(2000, noise=False, mod_freq=mf, mod_freq_dp=mf)   # both: fine

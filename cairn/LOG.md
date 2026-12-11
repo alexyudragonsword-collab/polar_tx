@@ -2,6 +2,15 @@
 
 本文件按倒序记录实质性进展——最新的一条在这行下面。每条保持简短，只写摘要和指针；结论沉淀进 `cairn/<topic>.md`。
 
+## 2026-12-11 · pllsim 重新 pin 到 bc64cb2（analyze() 读 TDC 增益误差，polar_tx#28）
+
+- pll_simulator 拨一格审计（#83–#86）后来请；23 个 pllsim 文件统一 bc64cb2，正文变 5 个，`adpll.py` 三方合并无冲突。
+- 指纹逐位不变 172/172（含 `notes`），22 个示例输出相同；本仓预设的 `tdc.gain_error` 全是 0。
+- 增益误差非零时 `analyze()` 才有新东西：LTE-20 +0.05 噪声 ⊕ 谱线 495.3 对时域 489.7 fs（以前 189.1）；新测试钉住。
+- 本仓扩展补同类缺口：只给 `mod_freq_dp` 抛 `TypeError`（以前被内核悄悄丢掉）。
+- 限度：EDGE 预设在有理信道上，event 引擎随码沿摆动（2074.5 / 1844.0 fs @ 20 / 21 ps）；本仓走 response，不受影响。
+- AGENTS / CONTRIBUTING：GitHub 改走 `gh api` REST（内置 MCP 下线）。见 `cairn/adpll-event-engine.md` 新增一节、CHANGELOG。
+
 ## 2026-11-18 · pllsim 重新 pin 到 3d8611f（扣除式 TDC dither，polar_tx#26）
 
 - fmcw_radar 要 pll_simulator#80 的扣除式 TDC dither；23 个 pllsim 文件统一 3d8611f，`adpll.py` 三方合并进本仓扩展件，无冲突。

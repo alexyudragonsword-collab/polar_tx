@@ -1,4 +1,4 @@
-# Vendored from pll_simulator@3d8611f: src/pllsim/arch/base.py
+# Vendored from pll_simulator@bc64cb2: src/pllsim/arch/base.py
 # Adapted-copy policy: see src/polartx/vendor/__init__.py
 """Common architecture contract."""
 from __future__ import annotations
@@ -208,6 +208,63 @@ def dtc_t_target_of(pll) -> Callable[[float], float]:
     if kind == "SPLL":
         return lambda r: -r / fout - half
     return lambda r: r / fout
+
+
+def reject_unusable(who: str, why: str, **options) -> None:
+    """Refuse simulate() options this engine or configuration cannot use.
+
+    An option that is accepted and dropped returns a perfectly normal-looking
+    SimResult with the effect missing -- a drift experiment on a preset with
+    no DTC, a supply ripple on an engine with no pushing.  None and 0 are the
+    "not given" values and pass; anything else raises, as ADPLL._reject has
+    always done for the options of its other mode (dial audit, OPTS).
+    """
+    import numpy as np
+    for name, value in options.items():
+        if value is None or (np.isscalar(value) and value == 0.0):
+            continue
+        raise TypeError(f"{who}.simulate(): {name} {why} and would have been ignored")
+
+
+def word_range_notes(osc_cfg, word_needed: float, what: str = "fout") -> list[str]:
+    """tuning_notes for an engine tuned by a digital word (ADPLL, MDLL).
+
+    Only the railed case: the swing limit of tuning_notes is in volts and a
+    DCO word of thousands of LSB is not a varactor voltage.  Without this
+    the linear model of the two word-tuned engines was evaluated at an
+    operating point the loop cannot reach, and said nothing (dial audit,
+    RAIL: adpll_100m_10g needs word 2515; with v_max = 2489.85 analyze()
+    read 118 fs and no note while simulate() never locked).
+    """
+    from ..core.boundaries import tuning_law_railed
+    lo, hi = osc_cfg.v_min, osc_cfg.v_max
+    if not tuning_law_railed(word_needed, lo, hi):
+        return []
+    rail = f"v_min={lo:g}" if lo is not None and word_needed < lo else f"v_max={hi:g}"
+    return [f"{what} needs tuning word {word_needed:+.6g} LSB but the word is "
+            f"limited at {rail}: the oscillator rails and the loop cannot "
+            f"reach {what} -- the linear model is evaluated at a point the "
+            "loop cannot occupy, and a run reads never-locked"]
+
+
+def free_error_notes(f_free_error: float, lock_range_hz: float) -> list[str]:
+    """ILCM/MDLL: a free-running error past the realignment bound.
+
+    Their analytic spur is the sawtooth ripple of a LOCKED loop.  Past the
+    bound the injection cannot hold lock, the formula keeps growing, and
+    analyze() used to return it without a word: +3.2 dBc for the ILCM at
+    five times its lock range (dial audit, FREERR).  The figure is left as
+    computed; this says it does not describe the point.
+    """
+    from ..core.boundaries import free_error_out_of_lock
+    if not free_error_out_of_lock(f_free_error, lock_range_hz):
+        return []
+    return [f"f_free_error = {f_free_error / 1e6:+.4g} MHz is outside the "
+            f"+/-{lock_range_hz / 1e6:.4g} MHz realignment bound: the loop "
+            "cannot hold lock there, so the spur above (the ripple of a "
+            "locked loop) and the noise budget do not describe this point "
+            "-- simulate() shows what happens, including whether a frequency "
+            "tracking loop pulls it back"]
 
 
 def tuning_notes(osc_cfg, v_needed: float, what: str = "fout") -> list[str]:
