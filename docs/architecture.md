@@ -226,7 +226,8 @@ sibling checkout 因此钉 `08b9725`，`44cbcb3` 是它的祖先，靠 `fetch-de
 - `mode="response"` 是线性化模型；杂散结论不以它为准。
 - 宽带链默认网格 = DTC/DPA 更新时钟（4×）：输出在更新时刻读，保持的下垂与镜像不在网格上。
   `ChainConfig.f_clock` / 预设 `update_oversampling` 把两者分开，提高 `oversampling` 只换网格
-  （ex22、`cairn/wideband-grid.md`）；outphasing / RF-DAC 尚未分开。
+  （ex22、`cairn/wideband-grid.md`）；outphasing / RF-DAC 2026-12-11 起同样分开（三者共用
+  `chain.hold_onto_grid`），只有双抽头 FIR 链的时钟仍是它的网格。
 - 各制式 mask/SEM 是**工程化模板**（`source="stylized"`），不是认证限值；
   `MaskSpec.is_conformance` 为此存在。
 - 远端噪底（如 −160 dBc/Hz @ 80 MHz）超出可行记录长度的 Welch 分辨能力，

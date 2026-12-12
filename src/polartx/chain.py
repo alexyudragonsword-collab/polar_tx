@@ -361,11 +361,22 @@ class PolarTX:
             # already refused the others
             noise_phase = getattr(self.phasemod, "noise_phase")
             jit, pn = noise_phase(y.size, f_clock, seed, m=hold)
-        u = y if jit is None else y * np.exp(1j * jit)
-        out = advance(np.repeat(u, hold), (hold - 1) / 2.0)
-        if pn is not None:
-            out = out * np.exp(1j * pn)
-        return out
+        return hold_onto_grid(y, hold, jit, pn)
+
+
+def hold_onto_grid(y: np.ndarray, hold: int, jit: np.ndarray | None = None,
+                   pn: np.ndarray | None = None) -> np.ndarray:
+    """An update-rate output zero-order held ``hold`` grid samples per
+    update and centred (advanced by the hold's group delay, (hold-1)/2
+    grid samples).  ``jit`` [rad, one per update] rotates each update
+    before the hold; ``pn`` [rad, on the grid] rotates the held output.
+    The one definition of "on a grid finer than the clock" that the
+    polar, outphasing and RF-DAC chains share."""
+    u = y if jit is None else y * np.exp(1j * jit)
+    out = advance(np.repeat(u, hold), (hold - 1) / 2.0)
+    if pn is not None:
+        out = out * np.exp(1j * pn)
+    return out
 
 
 def clock_hold(fs: float, f_clock: float) -> int:

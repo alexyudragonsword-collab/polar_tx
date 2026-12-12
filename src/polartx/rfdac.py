@@ -34,6 +34,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .dpa.mismatch import code_amplitude_table, inl_dnl
+from .phasemod.dtc_openloop import _extend_band
 from .vendor.pllsim.blocks.oscillator import OscConfig
 from .vendor.pllsim.core.colored import synth_from_psd
 
@@ -156,23 +157,51 @@ class RFDAC:
         if c.lo_leakage_dbc is not None:
             y = y + 10.0 ** (c.lo_leakage_dbc / 20.0)
         if noise:
-            rng = np.random.default_rng(seed)
-            # drawn even at jitter_rms_s == 0 so the LO sample that follows on
-            # this stream does not depend on the jitter switch (DTCPhaseModulator
-            # does the same); a zero-scale draw is zeros, bit for bit
-            phi = rng.normal(0.0, TWOPI * c.fout * c.jitter_rms_s, y.shape)
-            if c.lo_pn is not None:
-                if fs is None:
-                    raise ValueError("RFDAC with lo_pn needs fs= to synthesize "
-                                     "the LO phase noise")
-                src = c.lo_pn.leeson("lo")
-                # locked-LO approximation, as in DTCPhaseModulator: inside
-                # the PLL loop BW the oscillator's f^-2/f^-3 slopes flatten
-                phi += synth_from_psd(
-                    lambda f: src.psd(np.maximum(f, c.lo_loop_bw)),
-                    fs, y.size, rng)
+            phi, pn = self.noise_phase(y.size, fs, seed)
+            if pn is not None:
+                phi += pn
             y = y * np.exp(1j * phi)
         return y
+
+    def noise_phase(self, n: int, fs: float | None, seed: int = 0, m: int = 1
+                    ) -> tuple[np.ndarray, np.ndarray | None]:
+        """The random phase of ``__call__(noise=True)`` for an output held
+        ``m`` grid samples per update (``CartesianTX`` on a grid finer than
+        the DAC clock): ``(jitter, lo_pn)``, the contract of
+        ``DTCPhaseModulator.noise_phase``.  ``jitter`` has one draw per
+        update (``n`` of them): it times the DAC's update edge, so it is
+        held with the code.  ``lo_pn`` is on the ``n * m`` grid, or None
+        without an LO model: below the update rate's Nyquist it is the
+        update-rate sample bin for bin, above it drawn fresh.  ``fs`` is
+        the update rate.  At ``m == 1`` these are ``__call__``'s draws
+        exactly."""
+        if m < 1:
+            raise ValueError("m must be >= 1")
+        c = self.cfg
+        rng = np.random.default_rng(seed)
+        # drawn even at jitter_rms_s == 0 so the LO sample that follows on
+        # this stream does not depend on the jitter switch (DTCPhaseModulator
+        # does the same); a zero-scale draw is zeros, bit for bit
+        jit = rng.normal(0.0, TWOPI * c.fout * c.jitter_rms_s, n)
+        if c.lo_pn is None:
+            return jit, None
+        if fs is None:
+            raise ValueError("RFDAC with lo_pn needs fs= to synthesize "
+                             "the LO phase noise")
+        src = c.lo_pn.leeson("lo")
+
+        # locked-LO approximation, as in DTCPhaseModulator: inside the PLL
+        # loop BW the oscillator's f^-2/f^-3 slopes flatten
+        def lo_psd(f):
+            return src.psd(np.maximum(f, c.lo_loop_bw))
+
+        pn = synth_from_psd(lo_psd, fs, n, rng)
+        if m > 1:
+            # the band above the update rate's Nyquist, on a stream tagged
+            # 2 as the DTC's is
+            pn = _extend_band(pn, m, lo_psd, fs,
+                              np.random.default_rng([int(seed), 2]))
+        return jit, pn
 
     # --------------------------------------------------------- diagnostics
     def mismatch(self) -> dict:

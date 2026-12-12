@@ -10,6 +10,31 @@ release 分组。
 
 ## 未发布 / Unreleased
 
+### B8：outphasing 与 RF-DAC 的更新时钟和仿真网格分开（2026-12-11）· numbers-move（仅显式 `oversampling`）
+
+- **为什么**：E1（polar_tx#22）只把极坐标链的时钟和网格分开了。这两个拓扑的时钟还随网格：给它们细于时钟的网格
+  直接抛 `NotImplementedError`，`oversampling=16` 读到的是一颗 16× 时钟的芯片，三种拓扑在 ex22 里不能按同一口径比。
+- **改了什么**：
+  - `chain.hold_onto_grid` 是三个拓扑共用的定义：时钟速率的输出零阶保持到网格（按群延迟前移），抖动在保持之前转
+    每个更新，LO 相噪转保持之后的输出。
+  - **outphasing**：CFR 与分解在时钟上；两路分支各自保持、各抽各的边沿抖动，共用一份网格上的 LO；合路器在网格上
+    相加两路保持后的输出。`theta` 与分支的码在时钟上。
+  - **RF-DAC**：CFR、满幅与 I/Q 码在时钟上；新增 `RFDAC.noise_phase`（DTC 的同一契约，m = 1 时就是原来的抽样）。
+  - `wifi_outphasing` / `wifi_rfdac` 不再传 `update_oversampling=None`：时钟是方案的 4×。`CartesianResult` /
+    `OutphasingResult` 有了 `grid_hold`，ACLR 的 FFT 随它放大（同 `PolarResult`）。
+  - 报告的网格说明：这两个预设从"时钟随网格（未分开）"变成与极坐标链同一句"采样网格未收敛"。
+- **默认数字不动**：os 4 时时钟 = 网格。指纹 172 项里 168 项与 main de28ae4 逐位相同；另 4 项是这两个预设的报告，
+  其输出、指标、画图数据逐位相同，变的只有那行网格说明。
+- **动的数（numbers-move）**：只有显式传了 `oversampling > 4` 的调用。WiFi 320 MHz、噪声开、os 16 的 ACLR1：
+  outphasing −60.13 → −53.96 dBc，RF-DAC −64.73 → −60.86 dBc（以前是更快的芯片，现在是同一颗芯片在更细的网格上）。
+  `update_oversampling=None` 回到旧数，逐位。
+- **与手工保持对上了**：ex22 原来用噪声关的手工保持估这两个拓扑；库内路径与它 RF-DAC 逐位相同、outphasing 差 1e-15，
+  所以 os 4 的 ACLR1 偏保守 0.99 / 0.84 dB 这两个数没动。新量到的是噪声开：ACLR1 偏保守 0.86 / 0.73 dB，
+  scalar EVM 少算保持下垂 1.11 / 1.05 dB，per-tone EVM 已收敛（0.04 / 0.03 dB）；全幅模板同样因更新时钟镜像 FAIL。
+- **新测试**（`tests/test_grid.py`，5 条，替换掉原来断言 `NotImplementedError` 的那条）；七种故意改坏各自变红（已试），
+  清单在 `cairn/wideband-grid.md`。
+- **没做的**：双抽头 FIR 预设的时钟仍是它的网格。ROADMAP B8 删除。
+
 ### 重新 pin vendored pllsim：3d8611f → bc64cb2（analyze() 读 TDC 增益误差，polar_tx#28，2026-12-11）
 
 - **为什么**：pll_simulator 把每个配置字段拨一格做了审计（pll_simulator#83），修了两批（#84、#85，#86 更正
