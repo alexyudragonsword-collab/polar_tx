@@ -77,21 +77,21 @@ def test_ila_linearizes_the_measured_dpa_with_its_residual_memory():
     r0 = tx.run(wf, noise=False)
     dpd = fit_chain_ila(tx, wf, model_factory=gmp_opendpd_510)
     r1 = run_with_ila(tx, wf, dpd, noise=False)
-    assert r1.evm().db < r0.evm().db - 15.0          # measured -19.75 -> -40.4
+    assert r1.evm().db < r0.evm().db - 15.0          # measured -19.74 -> -41.45
     a0 = aclr(r0.y, r0.fs, wf.bw)["upper_dbc"]
     a1 = aclr(r1.y, r1.fs, wf.bw)["upper_dbc"]
-    assert a1 < a0                                   # measured -38.0 -> -39.1
+    assert a1 < a0                                   # measured -38.31 -> -38.57
     # Correction 2026-11-17: this used to assert the opposite (-38.0 -> -33.8, "the
     # ILA trades ACLR for EVM").  That was the second ILA pass diverging: its check
     # NMSE is 4 dB worse than the first's, and the fixed two-pass loop kept it.  The
     # vendored ILA now keeps the best pass within 1 dB (PA_DPD d5750c2 / 70d6cc3):
     assert dpd.best_iteration == 1
-    assert dpd.history[2] > dpd.history[1] + dpd.keep_best_tol_db   # -34.0 -> -30.0
+    assert dpd.history[2] > dpd.history[1] + dpd.keep_best_tol_db   # -33.9 -> -29.1
     # and the old fixed-count loop still gives the old trade, so the change is the
     # pass that is kept, not the model or the chain
     old = ILAPredistorter(model_factory=gmp_opendpd_510, n_iterations=2,
                           fit_kwargs={"regularization": 1e-9}, keep_best=False)
     old.fit(_chain_as_pa(tx, wf, noise=False, seed=0), wf.x)
     r_old = run_with_ila(tx, wf, old, noise=False)
-    assert aclr(r_old.y, r_old.fs, wf.bw)["upper_dbc"] > a0                # -33.8
-    assert r_old.evm().db > r1.evm().db + 3.0                              # -36.5 vs -40.4
+    assert aclr(r_old.y, r_old.fs, wf.bw)["upper_dbc"] > a0                # -32.3
+    assert r_old.evm().db > r1.evm().db + 3.0                              # -37.4 vs -41.45

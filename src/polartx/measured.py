@@ -2,11 +2,37 @@
 
 Loads real DPA input/output captures (vendored padpd loaders: OpenDPD
 dataset folders, Cadence/MATLAB CSV), aligns them, and extracts the
-static polar characteristics — binned AM-AM and AM-PM versus input
-amplitude — into a polartx DPA model (LUT AM-AM + LUT AM-PM).  The
+static polar characteristics — AM-AM and AM-PM versus input amplitude,
+as one complex-gain spline fitted by least squares — into a polartx DPA
+model (LUT AM-AM + LUT AM-PM, sampled from the spline).  The
 static-polar NMSE against the capture quantifies how much of the device
 is code-static (what the polar DPD LUTs can fix) versus memory (what
 needs the Cartesian ILA, cal.memory_dpd).
+
+Static model — a complex-gain spline, rotation included
+--------------------------------------------------------
+``y ~= x · G(|x| / max|x|)`` with ``G`` a cubic B-spline on
+``STATIC_KNOTS`` uniform breakpoints, complex coefficients, solved in
+closed form.  Three things it does that per-bin averages of ``|y/x|``
+and ``angle(y/x)`` did not (measured, ``cairn/measured-memory.md``):
+
+- it keeps the capture's constant ROTATION (the phase of the device's
+  linear gain) in the model.  Dropping it left a static device's
+  "static" NMSE at the rotation itself: 1.0 deg reads −35 dB, and that —
+  not the bin count — was the old floor;
+- it follows the device to the top of the range.  Bins with too few
+  samples were dropped and the curve clamped at the last full one, the
+  second floor (−55 dB) once the rotation was accounted for;
+- it averages the complex gain, not its modulus, so a disturbance that
+  is not correlated with the input (noise, most of the memory) averages
+  out instead of inflating the small-signal gain.
+
+The tables in ``ch`` (``r_in`` / ``r_out`` / ``ampm_deg``) are that
+spline sampled on ``STATIC_TABLE_POINTS`` points for the DPA's linear
+interpolation; ``ampm_deg`` is relative to the rotation, which is
+carried separately as ``rotation_deg`` and put back into the DPA's phase
+table by ``dpa_from_measured``, so the chain reproduces the capture's
+phase as well as its amplitude.
 
 The memory itself is then inverted from the same capture as a RESIDUAL
 model (``fit_residual_memory``): a vendored padpd ``PAModel`` trained on
@@ -73,12 +99,29 @@ from .vendor.padpd.gain_modulation import (GainModulationResult,
                                            identify_gain_modulation_capture,
                                            step_probe_drive)
 from .vendor.padpd.pa import (GMPModel, PAModel, SplineGMP,
-                              StateConditionedSpline, gmp_opendpd_510,
-                              nmse_db)
+                              StateConditionedSpline, bspline_design_matrix,
+                              gmp_opendpd_510, nmse_db)
+from .vendor.padpd.pa.base import lstsq_fit
 from .vendor.padpd.pa.thermal import ThermalReferencePA, burst_stimulus
 from .vendor.padpd.waveform.ofdm import OFDMConfig, generate_ofdm
 
 OPENDPD_ENV = "POLARTX_OPENDPD"
+
+#: breakpoints of the static complex-gain spline, uniform on [0, 1] of the
+#: capture's full scale.  Six (five cubic spans, eight coefficients) is
+#: where a smooth compressive device is already below −80 dB and the top
+#: of the curve, which a few dozen samples decide, is steadiest; a device
+#: with a sharper feature needs more (``n_knots=``).
+STATIC_KNOTS = 6
+#: points of the tables sampled from the spline for the DPA (linear
+#: interpolation between them)
+STATIC_TABLE_POINTS = 257
+#: relative weight of the first-difference penalty on the spline's
+#: coefficients.  Far too small to move a coefficient the capture
+#: determines; it only decides the ones it does not (an amplitude range
+#: with no samples): those hold their neighbour's gain or bridge a gap
+#: linearly, instead of being left to a singular solve.
+_STATIC_HOLD = 1e-9
 
 #: complete-source groups the slow-state fit needs, and what each is for
 SLOW_STATE_GROUPS = {
@@ -115,75 +158,77 @@ def _align(x: np.ndarray, y: np.ndarray, fractional: bool) -> tuple:
     return xs[:n], ys[:n], dict(info, fractional_removed=False)
 
 
+def _static_gain(ch: dict, rn: np.ndarray) -> np.ndarray:
+    """The static model's complex gain at normalized amplitude ``rn``
+    (held at its end value above 1)."""
+    return bspline_design_matrix(rn, ch["_knots"], 3) @ ch["_coeffs"]
+
+
 def extract_polar_characteristics(x: np.ndarray, y: np.ndarray, *,
-                                  n_bins: int = 64,
+                                  n_knots: int = STATIC_KNOTS,
                                   fractional_align: bool = False) -> dict:
-    """Aligned, binned static polar model of a measured PA/DPA.
+    """Aligned static polar model of a measured PA/DPA.
 
     Returns normalized AM-AM (r_in [0,1] -> r_out [0,1]), AM-PM [deg]
-    versus r_in, the linear gain, and the static-polar NMSE: how well
-    y is explained by g * lut(|x|) * exp(j(angle(x) + ampm(|x|))) —
-    the same ``static_prediction`` the residual model is trained
-    against.  Also carried, for the chain: ``fs_scale`` (the input
-    full scale, ``max|x|``) and ``chain_gain`` (what divides the
-    measured output into the chain's unity-gain scale).
+    versus r_in relative to ``rotation_deg`` (the phase of the device's
+    linear gain), the linear gain, and the static-polar NMSE: how well
+    y is explained by ``x · G(|x|)`` with the complex-gain spline of the
+    module docstring — the same ``static_prediction`` the residual model
+    is trained against.  Also carried, for the chain: ``fs_scale`` (the
+    input full scale, ``max|x|``) and ``chain_gain`` (the gain at full
+    scale: what divides the measured output into the chain's unity-gain
+    scale).
     """
+    if n_knots < 2:
+        raise ValueError("n_knots must be >= 2")
     x_a, y_a, info = _align(np.asarray(x, complex), np.asarray(y, complex),
                             fractional_align)
     r = np.abs(x_a)
-    r_max = float(r.max())
+    r_max = float(r.max()) if r.size else 0.0
+    n_coeffs = n_knots + 2
+    if r_max <= 0.0 or x_a.size < 8 * n_coeffs:
+        raise ValueError(
+            f"the capture has {x_a.size} aligned samples and peak input "
+            f"{r_max:g}: a static model with {n_coeffs} coefficients needs "
+            f"at least {8 * n_coeffs} samples of a non-zero input")
     rn = r / r_max
-    ratio = y_a / np.where(np.abs(x_a) > 1e-12 * r_max, x_a, np.nan)
-    gain = np.abs(ratio)
-    phase = np.angle(ratio)
-    # the absolute rotation is free: the chain's DPA has no absolute
-    # phase, so the residual model's linear term carries it (−0.4 deg on
-    # the OpenDPD captures)
-    phase = phase - np.nanmedian(phase)
+    knots = [float(k) for k in np.linspace(0.0, 1.0, n_knots)]
+    phi = x_a[:, None] * bspline_design_matrix(rn, knots, 3)
+    coeffs = lstsq_fit(phi, y_a, penalty=np.diff(np.eye(n_coeffs), axis=0),
+                       penalty_weight=_STATIC_HOLD)
 
-    edges = np.linspace(0.0, 1.0, n_bins + 1)
-    idx = np.clip(np.digitize(rn, edges) - 1, 0, n_bins - 1)
-    g_bin = np.full(n_bins, np.nan)
-    p_bin = np.full(n_bins, np.nan)
-    for b in range(n_bins):
-        m = (idx == b) & np.isfinite(gain)
-        if m.sum() >= 8:
-            g_bin[b] = np.nanmean(gain[m])
-            p_bin[b] = np.nanmean(phase[m])
-    centers = 0.5 * (edges[:-1] + edges[1:])
-    ok = np.isfinite(g_bin)
-    centers, g_bin, p_bin = centers[ok], g_bin[ok], p_bin[ok]
+    ratio = y_a / np.where(r > 1e-12 * r_max, x_a, np.nan)
+    # the rotation: the phase of the best linear gain.  Taken out of the
+    # AM-PM table in the complex domain, so a capture that was not phase
+    # aligned (any rotation up to +-180 deg) does not wrap the table
+    rotation = float(np.angle(np.vdot(x_a, y_a)))
 
-    r_out = centers * g_bin
-    r_out = r_out / r_out[-1]
-    ampm_deg = np.rad2deg(p_bin)
-
-    ch = {"r_in": centers, "r_out": r_out, "ampm_deg": ampm_deg,
-          "gain": float(np.nanmedian(gain)),
-          "align": info, "x_aligned": x_a, "y_aligned": y_a,
-          # the static model's own tables, so static_prediction is the
-          # same code path the NMSE below is measured with
-          "_g_bin": g_bin, "_p_bin": p_bin, "_r_max": r_max,
+    ch = {"align": info, "x_aligned": x_a, "y_aligned": y_a,
+          "gain": float(np.nanmedian(np.abs(ratio))),
+          "rotation_deg": float(np.rad2deg(rotation)),
+          "_knots": knots, "_coeffs": coeffs, "_r_max": r_max,
           # input full scale and the measured-to-chain gain: the chain's
-          # DPA LUT is r_out normalized to 1 at its top bin, so for the
+          # DPA LUT is r_out normalized to 1 at full scale, so for the
           # captured input it outputs static_prediction / chain_gain
-          "fs_scale": r_max,
-          "chain_gain": float(centers[-1] * g_bin[-1])}
+          "fs_scale": r_max}
+    r_in = np.linspace(0.0, 1.0, STATIC_TABLE_POINTS)
+    g_tab = _static_gain(ch, r_in)
+    ch["chain_gain"] = float(np.abs(g_tab[-1]))
+    ch["r_in"] = r_in
+    ch["r_out"] = r_in * np.abs(g_tab) / ch["chain_gain"]
+    ch["ampm_deg"] = np.rad2deg(np.angle(g_tab * np.exp(-1j * rotation)))
     ch["static_nmse_db"] = nmse_db(y_a, static_prediction(ch, x_a))
     return ch
 
 
 def static_prediction(ch: dict, x: np.ndarray) -> np.ndarray:
     """The static polar model's output for input ``x``, in the MEASURED
-    output scale: ``g(|x|) · x · exp(j·ampm(|x|))`` with the binned
-    tables of ``extract_polar_characteristics``.  This is exactly what
+    output scale and phase: ``x · G(|x|)`` with the complex-gain spline
+    of ``extract_polar_characteristics``.  This is exactly what
     ``static_nmse_db`` scores and what the residual model is trained on
     (divided by ``ch["chain_gain"]``)."""
     x = np.asarray(x, complex)
-    rn = np.abs(x) / ch["_r_max"]
-    g_of_r = np.interp(rn, ch["r_in"], ch["_g_bin"])
-    p_of_r = np.interp(rn, ch["r_in"], ch["_p_bin"])
-    return x * g_of_r * np.exp(1j * p_of_r)
+    return x * _static_gain(ch, np.abs(x) / ch["_r_max"])
 
 
 def residual_training_pair(ch: dict) -> tuple[np.ndarray, np.ndarray]:
@@ -197,7 +242,7 @@ def residual_training_pair(ch: dict) -> tuple[np.ndarray, np.ndarray]:
 
 def memoryless_residual_factory(order: int = 5) -> GMPModel:
     """A GMP with memory_depth 1 and no cross terms: a static polynomial
-    gain correction.  Its NMSE gain over the static LUT is the part of
+    gain correction.  Its NMSE gain over the static model is the part of
     the static-vs-measured gap that is NOT memory — the control that
     decides whether '19 dB is memory' is a fair reading."""
     return GMPModel(order=order, memory_depth=1, lag_order=0, lag_memory=0,
@@ -368,7 +413,7 @@ def fit_residual_memory(ch: dict,
     state's own contribution.
 
     Every report separates, on the validation segment: ``static_nmse_db``
-    (the LUT alone), ``memoryless_nmse_db`` (LUT + a static 5th-order
+    (the static model alone), ``memoryless_nmse_db`` (+ a static 5th-order
     polynomial correction: what a finer static model could still buy)
     and ``residual_nmse_db`` (the full model), plus ``n_coeffs``,
     ``condition_number`` (on the column space the training input spans;
@@ -413,12 +458,19 @@ def fit_residual_memory(ch: dict,
 
 
 def dpa_from_measured(x: np.ndarray, y: np.ndarray, *, n_bits: int = 10,
-                      n_bins: int = 64, **dpa_kw) -> tuple[DPA, dict]:
-    """Build a polartx DPA whose code tables follow the measured device."""
-    ch = extract_polar_characteristics(x, y, n_bins=n_bins)
+                      n_knots: int = STATIC_KNOTS,
+                      **dpa_kw) -> tuple[DPA, dict]:
+    """Build a polartx DPA whose code tables follow the measured device.
+
+    The phase table carries the capture's rotation (``ch["rotation_deg"]``)
+    on top of the AM-PM, so the chain's static output for the captured
+    input is ``static_prediction(ch, x) / ch["chain_gain"]`` in phase as
+    well as in amplitude."""
+    ch = extract_polar_characteristics(x, y, n_knots=n_knots)
     cfg = DPAConfig(n_bits=n_bits,
                     amam=("lut", ch["r_in"], ch["r_out"]),
-                    ampm_lut=(ch["r_in"], ch["ampm_deg"]), **dpa_kw)
+                    ampm_lut=(ch["r_in"], ch["ampm_deg"] + ch["rotation_deg"]),
+                    **dpa_kw)
     return DPA(cfg), ch
 
 

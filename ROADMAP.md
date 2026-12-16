@@ -20,7 +20,7 @@
 内置的所有谱模板都是**工程化简化**，`MaskSpec.source == "stylized"`、
 `is_conformance` 为 `False`。这个环境的出口代理封了 3GPP / ETSI / IEEE /
 ARIB / 各厂商站点，我拿不到原文，**也不会编造看起来合理的数字**
-（`CLAUDE.md` 第 5 条）。
+（`AGENTS.md`「绝不臆造规范限值」）。
 
 接口已经就绪，缺的只是表格本身：
 
@@ -58,18 +58,19 @@ ACLR 变好 0.4–1.0 dB。镜像在不在，取决于预设该不该有重建�
 ### B2. 快记忆已从实测反演；慢状态流程已在合成源上走通，等一份真采集
 
 快记忆（GMP 级，几十个采样内）**已经从 OpenDPD 实测反演进链路**：
-`measured.fit_residual_memory` 把"静态 LUT 输出 → 实测输出"的残差拟成 GMP-510，
-挂在 `PolarTX(memory=...)`。DPA_160MHz 验证集：静态 LUT −19.95 dB、加无记忆
-5 阶多项式 −19.97（0.02 dB，说明 19 dB 的差距确实全是记忆）、加残差 GMP-510
-**−37.5 dB**（PA_DPD 直拟 −38.7，发表 −39.2）；DPA_200MHz −20.54 → −33.3
-（发表 −33.7）。入链后极坐标 DPD 只买回 0.2 dB，整链 ILA 买回 20.6 dB
-（2026-11-17 起；此前的 16.7 dB 是 ILA 发散的第二轮，见 CHANGELOG）。
+`measured.fit_residual_memory` 把"静态模型输出 → 实测输出"的残差拟成 GMP-510，
+挂在 `PolarTX(memory=...)`。DPA_160MHz 验证集：静态模型 −19.99 dB、加无记忆
+5 阶多项式 −19.99（0.00 dB，说明 19 dB 的差距确实全是记忆）、加残差 GMP-510
+**−38.7 dB**（PA_DPD 直拟 −38.7，发表 −39.2）；DPA_200MHz −20.57 → −33.8
+（发表 −33.7）。入链后极坐标 DPD 只买回 0.2 dB，整链 ILA 买回 21.7 dB。
+静态模型 2026-12-16 起是一条复增益样条，上面是换完之后的数字（此前 64 箱均值下是
+−19.95 / −19.97 / −37.5、−33.3、ILA 20.6 dB，见 CHANGELOG）。
 坑与口径见 `cairn/measured-memory.md`。
 
 **慢状态**（热 / 偏置，µs 级）的流程 2026-10-02 已走通，但只在**合成**完整源上：
 `measured.dpa_from_complete_source` 从 `step` 组离线辨识 τ（虚拟 DUT 5.14 / 29.64 µs，
 真值 5 / 30），用 `burst` 组训练残差 `StateConditionedSpline`，比无状态的 SplineGMP
-残差好 **13.3 dB**（−37.0 vs −23.7）；在预热过的平稳主采集上状态模型反而差 0.44 dB
+残差好 **15.2 dB**（−39.1 vs −23.9）；在预热过的平稳主采集上状态模型只差 0.08 dB
 （慢状态不可观，模型没有凭空变好）。见 `examples/ex21_slow_memory.py`、`cairn/measured-memory.md`。
 
 缺的是**一份真的完整源采集**：OpenDPD 只有平稳采集，慢状态在其中不可观。要的是
@@ -79,8 +80,7 @@ PA_DPD `data/complete.py` 格式的 npz，至少含 `step` 与 `burst` 两组，
 重启伪影钉在约 −35 dB，2026-10-03 PA_DPD 已修（pin 08b9725），上面是修后的数字（修前
 8.6 dB 只是下界）。
 
-另两条留待后定：静态提取从 64 箱 LUT 换样条（纯静态器件上 64 箱的地板 −35 dB，
-来源是顶部稀疏箱丢弃后的钳位）；供电推压（`SupplyConfig`）仍是解析构造，
+另一条留待后定：供电推压（`SupplyConfig`）仍是解析构造，
 而且它的 τ 是 AM→PM 的供电网络时间常数，不能拿 AM→AM 的热 τ 去填。
 
 ### B3. 远端噪底只有解析预算
@@ -133,19 +133,6 @@ auto-release"，可以照搬，但要先决定这个库要不要给外部用。
 改后两条各在真 CI 上跑通一次，见 `cairn/gui-redesign.md` P4b。）
 但它们和 release 没有联动——
 打 tag 不会自动出 exe，也不会出 APK（`android.yml` 同样是手动触发）。
-
-### C3. ~~`np.trapezoid` 的修法属于上游~~ → 已了结（2026-09-13）
-
-原条目写的是"同一个问题上游 `pll_simulator` 也有，应当推回上游、这里恢复
-verbatim"。**去查证时发现前提已不成立**：上游在 `1b0f308`（"a real numpy
-floor"）里自己修了，写法是 `vars(np).get("trapezoid") or vars(np)["trapz"]`，
-两侧都走 `vars(np)`，比本仓当时的 `getattr(...) or np.trapz` 更稳——后者的
-`np.trapz` 是静态属性读取，numpy 2 里该属性不存在，类型检查器会判错（本仓
-`selector.py` 就撞到过）。上游还配了跑 numpy 1.24.4 的下限 job，并校验装到的
-确实是下限版本。扫过上游 `src/` 其余位置，没有同类残留。
-
-所以没有东西可推回。后半句"恢复 verbatim"已随下面的子树推进完成：`jitter.py`
-不再有本地改动，manifest 条目从 3 条降到 2 条。
 
 ### C6. Android 编译集需要重测
 
