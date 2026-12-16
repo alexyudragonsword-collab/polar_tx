@@ -2,7 +2,7 @@
 
 Loads the OpenDPD DPA_160MHz / DPA_200MHz captures (real digital-PA
 measurements, 640/800 MS/s), extracts the static polar characteristics
-(binned AM-AM / AM-PM), and reports the number that matters: the
+(AM-AM / AM-PM as one complex-gain spline), and reports the number that matters: the
 static-polar NMSE (~ -20 dB) versus OpenDPD's published GMP-510
 (~ -39 dB) — the gap IS the device's memory, the part polar LUT DPD
 cannot fix and the Cartesian ILA (ex08) exists for.  Then the WiFi-160
@@ -66,16 +66,16 @@ for name, c in (("DPA_160MHz", "tab:blue"), ("DPA_200MHz", "tab:red")):
            color=c)
     a.plot(ch["r_in"], ch["r_out"], "-", lw=2, color=c, label=name)
 a.set(xlabel="normalized |x|", ylabel="normalized |y|",
-      title="measured AM-AM (dots) and LUT fit")
+      title="measured AM-AM (dots) and the static spline")
 a.legend()
 
 a = ax[1]
 for name, c in (("DPA_160MHz", "tab:blue"), ("DPA_200MHz", "tab:red")):
     _, ch = chars[name]
-    a.plot(ch["r_in"], ch["ampm_deg"] - ch["ampm_deg"][-1], "-o", ms=3,
+    a.plot(ch["r_in"], ch["ampm_deg"] - ch["ampm_deg"][-1], "-", lw=2,
            color=c, label=name)
 a.set(xlabel="normalized |x|", ylabel="AM-PM [deg]",
-      title="measured AM-PM LUTs")
+      title="measured AM-PM (static spline)")
 a.legend()
 a.grid(alpha=0.3)
 
@@ -123,7 +123,7 @@ for name in ("DPA_160MHz", "DPA_200MHz"):
     print(f"{name:12s} {rep['static_nmse_db']:11.2f} {rep['memoryless_nmse_db']:12.2f} "
           f"{rep['residual_nmse_db']:9.2f} {rep_s['residual_nmse_db']:11.2f}  "
           f"{rep['condition_number']:.1e} / {rep_s['condition_number']:.1e}")
-print("(memoryless = a 5th-order static polynomial on top of the 64-bin LUT: the\n"
+print("(memoryless = a 5th-order static polynomial on top of the static model: the\n"
       " part of the static-vs-measured gap a finer static model could still buy)")
 
 print("\n=== WiFi-160 chain: measured DPA_160MHz + its residual memory ===")
@@ -152,8 +152,11 @@ r = run_with_ila(txm, wf4, ila, noise=False)
 rows["DPA + memory + whole-chain ILA"] = (r.evm().db, aclr(r.y, r.fs, wf4.bw)["upper_dbc"])
 for lab, (e, a_) in rows.items():
     print(f"{lab:32s} EVM {e:7.2f} dB  ACLR {a_:6.1f} dBc")
-print("polar DPD buys ~18 dB on the static device and ~0 dB once the memory is in\n"
-      "the chain: the memory is real and it is the ILA's job.")
+buys = {m: rows[f"{m}, no DPD"][0] - rows[f"{m} + polar DPD"][0]
+        for m in ("static DPA", "DPA + memory")}
+print(f"polar DPD buys {buys['static DPA']:.1f} dB on the static device (down to its code floor) and\n"
+      f"{buys['DPA + memory']:.1f} dB once the memory is in the chain: the memory is real and it is\n"
+      "the ILA's job.")
 
 a = ax[3]
 u, v = residual_training_pair(ch)

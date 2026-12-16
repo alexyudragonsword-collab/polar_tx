@@ -257,7 +257,7 @@ def test_calibration_measured_and_selector_handoff_cross_the_bridge():
     assert tp["evm_after_db"] < tp["evm_before_db"] - 20.0
     assert "unknown calibration" in _err("calibrate", kind="guess")["error"]
     m = _ok("measured")
-    assert m["metrics"]["slow-state gain [dB]"] >= 6.0          # measured 13.3
+    assert m["metrics"]["slow-state gain [dB]"] >= 6.0          # measured 15.2
     assert any("synthetic" in c["en"] for c in m["conventions"])
     assert [p["id"] for p in m["plots"]] == ["step", "ladder"]
     sel = _ok("selector", bw_hz=160e6)

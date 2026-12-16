@@ -56,8 +56,8 @@ def test_state_residual_beats_the_fast_only_residual_on_the_burst(fitted):
     rep = ch["memory_report"]
     assert rep["model_class"] == "StateConditionedSpline"
     assert rep["fast_only_model_class"] == "SplineGMP"
-    assert rep["state_gain_db"] >= 6.0, rep                    # measured 13.3
-    assert rep["residual_nmse_db"] < -28.0                      # measured -37.0
+    assert rep["state_gain_db"] >= 6.0, rep                    # measured 15.2
+    assert rep["residual_nmse_db"] < -28.0                      # measured -39.1
     assert rep["fast_only_nmse_db"] < rep["memoryless_nmse_db"] < rep["static_nmse_db"]
     # every stage of the ladder buys something on a slow-state device
     assert abs(rep["residual_train_nmse_db"] - rep["residual_nmse_db"]) < 3.0
@@ -76,7 +76,7 @@ def test_states_buy_nothing_on_a_stationary_capture(fitted):
                          0.6, 1e-9, ch)
     _, rf = _fit_on_pair(u, v, fast_spline_residual, 0.6, 1e-9, ch)
     assert abs(rs["residual_nmse_db"] - rf["residual_nmse_db"]) <= 1.0, (
-        rs["residual_nmse_db"], rf["residual_nmse_db"])         # -41.46 vs -41.90
+        rs["residual_nmse_db"], rf["residual_nmse_db"])         # -43.61 vs -43.53
 
 
 def test_the_virtual_dut_is_one_continuous_device_when_the_heat_is_frozen(fitted):
@@ -108,14 +108,14 @@ def test_the_virtual_dut_is_one_continuous_device_when_the_heat_is_frozen(fitted
     _, ch = fitted
     u, v = residual_training_pair(ch)
     _, rf = _fit_on_pair(u, v, fast_spline_residual, 0.6, 1e-9, ch)
-    assert rf["residual_nmse_db"] < -38.0                       # measured -41.9 (was -34.0)
+    assert rf["residual_nmse_db"] < -38.0                       # measured -43.5 (was -34.0)
 
 
 def test_a_cold_short_main_capture_is_not_stationary():
     """Why the control needs a WARM capture: recorded cold, the 'main'
     capture is itself a heating transient and the state model looks
     several dB better on it -- the trap the synthetic source avoids.
-    (Measured: cold 54 us capture, state 7.6 dB better; 5.4 dB
+    (Measured: cold 54 us capture, state 9.7 dB better; 5.4 dB
     before the PA_DPD 08b9725 DUT fix.)"""
     from polartx.vendor.padpd.pa.thermal import ThermalReferencePA
     from polartx.vendor.padpd.waveform.ofdm import OFDMConfig, generate_ofdm
@@ -175,11 +175,11 @@ def test_chain_with_state_memory_reproduces_the_burst_and_round_trips(fitted, so
     val = slice(rep["n_train"], None)
     g = ch["chain_gain"]
     y0 = PolarTX(cfg, IdealPhaseModulator(), dpa).run(wf, noise=False).y
-    assert nmse_db(static_prediction(ch, b["x"])[val] / g, y0[val]) < -35.0   # -39.9
+    assert nmse_db(static_prediction(ch, b["x"])[val] / g, y0[val]) < -50.0   # -57.4
     tx = PolarTX(cfg, IdealPhaseModulator(), dpa, memory=ch["memory"])
     y1 = tx.run(wf, noise=False).y
     chain_nmse = nmse_db(b["y"][val] / g, y1[val])
-    assert abs(chain_nmse - rep["residual_nmse_db"]) < 1.0      # -37.2 vs -37.0
+    assert abs(chain_nmse - rep["residual_nmse_db"]) < 1.0      # -39.09 vs -39.12
     path = tmp_path / "state.npz"
     ch["memory"].save(str(path))
     back = load_model(str(path))
@@ -197,7 +197,7 @@ def test_report_states_the_conditioning_honestly(fitted):
     structural = m.n_states * m.memory_depth + (m.n_states * m.n_basis if m.interaction else 0)
     assert rep["rank_deficiency"] >= structural                 # 49 >= 28
     assert rep["dead_columns"] > 0                              # 14
-    assert rep["condition_number"] < 1e8                        # 1.6e4 on the spanned space
+    assert rep["condition_number"] < 1e8                        # 7.2e3 on the spanned space
     assert rep["n_coeffs"] == m.n_coeffs == 180
 
 
