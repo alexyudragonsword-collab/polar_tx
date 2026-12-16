@@ -63,7 +63,8 @@ src/polartx/
 │   ├── dp_cal_fixed.py  在线两点增益 sign-sign LMS 的定点版（逐位真值，可直接挂 `dp_cal`；
 │   │                 RTL 对照用 `golden_trace`；只依赖 numpy，可单独 vendor）
 │   ├── dtc_cal.py    开环 DTC 增益/INL 标定，从解调相位误差反推
-│   ├── polar_dpd.py  极坐标 DPD：幅度/相位双 LUT，每个数字极坐标 TX 都有的那一对
+│   ├── polar_dpd.py  极坐标 DPD：幅度/相位双 LUT，每个数字极坐标 TX 都有的那一对；`from_dpa` 反演码表，
+│   │                 `fit` 从一次链路测量估前向复增益样条再求逆（见 `cairn/polar-dpd-fit.md`）
 │   └── memory_dpd.py 笛卡尔记忆 DPD（GMP），包住整条极坐标链
 ├── metrics/          指标（`__init__.py` 汇出 EVM/ACLR/PSD/CCDF 等 padpd 指标）
 │   ├── masks.py      各制式谱模板（`source="stylized"`，不是认证限值）
@@ -76,6 +77,8 @@ src/polartx/
 ├── analysis/responses.py  解析对照：环路响应、量化噪底、ZOH sinc 与镜像、噪声预算
 ├── grid.py           仿真网格 vs DTC/DPA 更新时钟：一次运行的网格够不够细（报告 conventions 的 grid 条，
 │                     与 array_tx `disclaimer_for` 同口径）与收敛判定 `grid_verdict`（ex22）
+├── gainspline.py     静态模型的估计器：`y ≈ u·G(幅度)`，G 为三次 B 样条复增益的最小二乘闭式解；
+│                     `measured.py`（实测采集）与 `cal/polar_dpd.py`（链路自校准）共用这一份
 ├── measured.py       实测数据通路 → 测量定标的 DPA 模型 + 残差记忆：OpenDPD 采集给快记忆
 │                     （GMP-510），"完整源" npz 的 step / burst 组给慢状态（τ 辨识 +
 │                     StateConditionedSpline）；`synthetic_thermal_source` 是无硬件的合成源

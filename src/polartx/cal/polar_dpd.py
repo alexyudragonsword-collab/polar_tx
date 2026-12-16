@@ -3,12 +3,37 @@
 AM-AM: an inverse-amplitude LUT re-maps the envelope command so the DPA
 output amplitude is linear in the command.  AM-PM: the code-dependent
 phase is subtracted from the phase command.  Built either from the known
-DPA model (from_dpa - factory calibration) or from a chain measurement
-(fit - binned |y| vs command, the envelope-detector observation path).
+DPA model (``from_dpa`` - factory calibration) or from a chain
+measurement (``fit`` - what a TX self-cal observes through its feedback
+receiver).
+
+``fit`` estimates the forward curve as a complex gain versus the
+envelope command, ``y ~= u · G(cmd)`` with ``u = cmd · exp(j·phase_out)``
+(``polartx.gainspline``, the estimator the measured-capture path uses),
+and inverts that.  It replaced per-bin means of ``|y|`` and of the phase
+error, which stopped ~18 dB short of ``from_dpa`` on a DPA that is
+exactly static and gave away output power; what the bins got wrong, in
+measured numbers, is in ``cairn/polar-dpd-fit.md``.
 """
 from __future__ import annotations
 
 import numpy as np
+
+from ..gainspline import fit_gain_spline, gain_spline, n_coefficients
+
+#: breakpoints of the forward complex-gain spline ``fit`` estimates,
+#: uniform on [0, 1] of the envelope command.  Eight is where every
+#: smooth DPA law tried (Rapp p = 2..6, drive up to 1.5, a 4th-order
+#: AM-PM) lands within 0.2 dB of the exact inverse at 14 bit; six (what
+#: a noisy bench capture gets in ``measured``) is 1.7 dB short on the
+#: hardest of them.  No knot count follows cell mismatch: that is fine
+#: structure per code, and a smooth curve leaves it (0.6 dB at 10 bit
+#: with 1 % cells) to ``from_dpa``.
+FIT_KNOTS = 8
+#: command grid the fitted forward curve is sampled on before it is
+#: inverted (linear interpolation between the points).  Not a sensitive
+#: number: 257 points already give the same EVM to 0.01 dB at 14 bit.
+_FIT_GRID = 1025
 
 
 class PolarDPD:
@@ -30,6 +55,9 @@ class PolarDPD:
         self.amp_in = np.asarray(amp_in, float)
         self.amp_out = np.asarray(amp_out, float)
         self.phase_corr = np.asarray(phase_corr_rad, float)
+        #: set by ``fit``: how the tables were estimated and how much of
+        #: the measurement the static model left unexplained
+        self.fit_info: dict | None = None
 
     # ------------------------------------------------------------ build
     @classmethod
@@ -44,31 +72,84 @@ class PolarDPD:
         return cls(r, cmd, ph)
 
     @classmethod
-    def fit(cls, res, n_bins: int = 64) -> "PolarDPD":
-        """From a chain measurement: bin output amplitude vs envelope
-        command (and output-phase error vs command) - what a TX self-cal
-        observes through its envelope detector / feedback receiver."""
-        cmd = res.env_cmd
-        out = np.abs(res.y)
-        out = out / out.max()
-        pherr = np.angle(res.y * np.exp(-1j * res.phase_out))
-        edges = np.linspace(0.0, 1.0, n_bins + 1)
-        idx = np.clip(np.digitize(cmd, edges) - 1, 0, n_bins - 1)
-        amp_o = np.full(n_bins, np.nan)
-        ph_o = np.full(n_bins, np.nan)
-        for b in range(n_bins):
-            m = idx == b
-            if m.sum() >= 4:
-                amp_o[b] = out[m].mean()
-                ph_o[b] = pherr[m].mean()
-        centers = 0.5 * (edges[:-1] + edges[1:])
-        ok = np.isfinite(amp_o)
-        centers, amp_o, ph_o = centers[ok], amp_o[ok], ph_o[ok]
-        amp_o = np.maximum.accumulate(amp_o)          # enforce monotone
-        r = np.linspace(0.0, 1.0, 256)
-        cmd_for_r = np.interp(r, amp_o / amp_o[-1], centers)
-        ph_for_r = np.interp(cmd_for_r, centers, ph_o)
-        return cls(r, cmd_for_r, ph_for_r)
+    def fit(cls, res, n_knots: int = FIT_KNOTS, n: int = 256) -> "PolarDPD":
+        """From a chain measurement: the forward complex gain versus the
+        envelope command, inverted.
+
+        ``res`` is a ``PolarResult`` of the chain WITHOUT a DPD.  The
+        model is ``y ~= u · G(env_cmd)`` with ``u = env_cmd ·
+        exp(j·phase_out)``: amplitude and phase error against the command
+        the DSP issued and the phase the modulator delivered.  The DPD is
+        ``G`` inverted on ``n`` points.  The linearized gain is the
+        measured gain at the largest command the measurement reached, so
+        that peak maps onto itself: the predistorted chain drives the DPA
+        exactly as hard as the open-loop one did, and never into a range
+        nobody measured.  (A chain at ``env_headroom`` 1 reaches command
+        1, and command 1 maps to command 1, as in ``from_dpa``.)
+
+        Commands above the measured peak (a later run with less headroom)
+        land on the extrapolated curve — the spline's end coefficients
+        held at their neighbour's value — and saturate at command 1.
+
+        What it cannot do, and says so rather than hiding it:
+        ``fit_info["static_nmse_db"]`` is how much of the measurement the
+        static model leaves unexplained.  On a static DPA it sits at the
+        quantization floor.  A path skew or memory raises it, and the
+        fitted curve is then biased (a delayed envelope regresses toward
+        the mean of the command it is paired with): calibrate the skew
+        first (``cal.skew``), and expect a static table to be the wrong
+        tool for memory.
+
+        Raises ``ValueError`` for a measurement taken through a DPD (the
+        fit would be the residual of that DPD, not the DPA's curve), for
+        one on a grid finer than the update clock (the output is not
+        sample-for-sample against the command), and for too few samples.
+        """
+        cmd = np.asarray(res.env_cmd, float)
+        y = np.asarray(res.y, complex)
+        if res.info.get("dpd"):
+            raise ValueError(
+                "this measurement was taken through a DPD: fitting it "
+                "gives that DPD's residual, not the DPA's curve.  Measure "
+                "the chain with dpd=None")
+        if y.size != cmd.size:
+            raise ValueError(
+                f"the output has {y.size} samples and the envelope "
+                f"command {cmd.size}: the run's grid is finer than its "
+                "update clock, so the output is not sample-for-sample "
+                "against the command.  Measure on the update clock "
+                "(oversampling == update_oversampling)")
+        n_coeffs = n_coefficients(n_knots)
+        cmd_max = float(cmd.max()) if cmd.size else 0.0
+        if cmd_max <= 0.0 or cmd.size < 8 * n_coeffs:
+            raise ValueError(
+                f"the measurement has {cmd.size} samples and peak command "
+                f"{cmd_max:g}: a forward model with {n_coeffs} "
+                f"coefficients needs at least {8 * n_coeffs} samples of a "
+                "non-zero command")
+        drive = cmd * np.exp(1j * np.asarray(res.phase_out, float))
+        knots, coeffs = fit_gain_spline(drive, y, cmd, n_knots)
+        grid = np.linspace(0.0, 1.0, _FIT_GRID)
+        gain = gain_spline(knots, coeffs, grid)
+        amp = np.maximum.accumulate(grid * np.abs(gain))   # enforce monotone
+        # the linearized gain is the measured gain AT the measured peak,
+        # so that peak maps onto itself whatever was extrapolated above it
+        peak = float(np.interp(cmd_max, grid, amp))
+        if peak <= 0.0:
+            raise ValueError("the fitted forward gain is zero: the "
+                             "measurement carries no output")
+        r = np.linspace(0.0, 1.0, n)
+        cmd_for_r = np.interp(r * peak / cmd_max, amp, grid)
+        ph_for_r = np.interp(cmd_for_r, grid, np.unwrap(np.angle(gain)))
+        dpd = cls(r, cmd_for_r, ph_for_r)
+        err = y - drive * gain_spline(knots, coeffs, cmd)
+        dpd.fit_info = {
+            "n_knots": n_knots,
+            "cmd_max": cmd_max,
+            "static_nmse_db": float(10.0 * np.log10(
+                np.sum(np.abs(err) ** 2) / np.sum(np.abs(y) ** 2))),
+        }
+        return dpd
 
     # ------------------------------------------------------------ apply
     def predistort(self, env_cmd: np.ndarray

@@ -11,6 +11,9 @@ authoring_mode: ai_generated
 ---
 # 实测记忆的反演与入链
 
+> 2026-12-16 补：静态模型的估计器抽到了 `polartx.gainspline`，链路自校准的 `PolarDPD.fit` 用的是同一份
+> （`cairn/polar-dpd-fit.md`）。本文的实测通路逐位不变（两套 OpenDPD 采集的表与系数哈希相同）。
+
 代码在 `src/polartx/measured.py`（`static_prediction` / `fit_residual_memory` /
 `load_measured_dpa(with_memory=True)`），数字在 `examples/ex09`。这里只放过程知识。
 
