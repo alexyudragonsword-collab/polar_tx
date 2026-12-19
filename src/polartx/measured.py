@@ -13,7 +13,8 @@ Static model — a complex-gain spline, rotation included
 --------------------------------------------------------
 ``y ~= x · G(|x| / max|x|)`` with ``G`` a cubic B-spline on
 ``STATIC_KNOTS`` uniform breakpoints, complex coefficients, solved in
-closed form.  Three things it does that per-bin averages of ``|y/x|``
+closed form (``polartx.gainspline`` — the same estimator
+``PolarDPD.fit`` runs on a chain measurement).  Three things it does that per-bin averages of ``|y/x|``
 and ``angle(y/x)`` did not (measured, ``cairn/measured-memory.md``):
 
 - it keeps the capture's constant ROTATION (the phase of the device's
@@ -93,15 +94,15 @@ from typing import Any, Callable
 import numpy as np
 
 from .dpa import DPA, DPAConfig
+from .gainspline import fit_gain_spline, gain_spline, n_coefficients
 from .vendor.padpd.data import (align_delay, load_complete_npz,
                                 load_opendpd_dataset, save_complete_npz)
 from .vendor.padpd.gain_modulation import (GainModulationResult,
                                            identify_gain_modulation_capture,
                                            step_probe_drive)
 from .vendor.padpd.pa import (GMPModel, PAModel, SplineGMP,
-                              StateConditionedSpline, bspline_design_matrix,
-                              gmp_opendpd_510, nmse_db)
-from .vendor.padpd.pa.base import lstsq_fit
+                              StateConditionedSpline, gmp_opendpd_510,
+                              nmse_db)
 from .vendor.padpd.pa.thermal import ThermalReferencePA, burst_stimulus
 from .vendor.padpd.waveform.ofdm import OFDMConfig, generate_ofdm
 
@@ -116,12 +117,6 @@ STATIC_KNOTS = 6
 #: points of the tables sampled from the spline for the DPA (linear
 #: interpolation between them)
 STATIC_TABLE_POINTS = 257
-#: relative weight of the first-difference penalty on the spline's
-#: coefficients.  Far too small to move a coefficient the capture
-#: determines; it only decides the ones it does not (an amplitude range
-#: with no samples): those hold their neighbour's gain or bridge a gap
-#: linearly, instead of being left to a singular solve.
-_STATIC_HOLD = 1e-9
 
 #: complete-source groups the slow-state fit needs, and what each is for
 SLOW_STATE_GROUPS = {
@@ -161,7 +156,7 @@ def _align(x: np.ndarray, y: np.ndarray, fractional: bool) -> tuple:
 def _static_gain(ch: dict, rn: np.ndarray) -> np.ndarray:
     """The static model's complex gain at normalized amplitude ``rn``
     (held at its end value above 1)."""
-    return bspline_design_matrix(rn, ch["_knots"], 3) @ ch["_coeffs"]
+    return gain_spline(ch["_knots"], ch["_coeffs"], rn)
 
 
 def extract_polar_characteristics(x: np.ndarray, y: np.ndarray, *,
@@ -185,17 +180,14 @@ def extract_polar_characteristics(x: np.ndarray, y: np.ndarray, *,
                             fractional_align)
     r = np.abs(x_a)
     r_max = float(r.max()) if r.size else 0.0
-    n_coeffs = n_knots + 2
+    n_coeffs = n_coefficients(n_knots)
     if r_max <= 0.0 or x_a.size < 8 * n_coeffs:
         raise ValueError(
             f"the capture has {x_a.size} aligned samples and peak input "
             f"{r_max:g}: a static model with {n_coeffs} coefficients needs "
             f"at least {8 * n_coeffs} samples of a non-zero input")
     rn = r / r_max
-    knots = [float(k) for k in np.linspace(0.0, 1.0, n_knots)]
-    phi = x_a[:, None] * bspline_design_matrix(rn, knots, 3)
-    coeffs = lstsq_fit(phi, y_a, penalty=np.diff(np.eye(n_coeffs), axis=0),
-                       penalty_weight=_STATIC_HOLD)
+    knots, coeffs = fit_gain_spline(x_a, y_a, rn, n_knots)
 
     ratio = y_a / np.where(r > 1e-12 * r_max, x_a, np.nan)
     # the rotation: the phase of the best linear gain.  Taken out of the

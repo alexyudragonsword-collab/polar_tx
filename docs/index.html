@@ -297,9 +297,9 @@
 </figure>
 <figure>
   <img src="img/ex06_lte20_polar_chain.png" alt="ex06">
-  <figcaption><span class="en">ex06 — LTE-20: polar DPD closes ACLR (exact LUT vs measured-fit within 0.5 dB), the
+  <figcaption><span class="en">ex06 — LTE-20: polar DPD closes ACLR (exact LUT and measured-fit coincide), the
   64-QAM constellation, and the DPA characteristic with its DPD inversion.</span>
-  <span class="zh">ex06——LTE-20：polar DPD 收拢 ACLR（精确 LUT 与测量拟合差 0.5 dB）、64-QAM 星座、DPA 特性及其
+  <span class="zh">ex06——LTE-20：polar DPD 收拢 ACLR（精确 LUT 与测量拟合重合）、64-QAM 星座、DPA 特性及其
   DPD 反演。</span></figcaption>
 </figure>
 
@@ -316,8 +316,8 @@
       <td><span class="en">band-power detector, trial-delay search</span><span class="zh">带功率检波器，试探延迟搜索</span></td>
       <td><span class="en">2.3 ns recovered within 0.25 ns</span><span class="zh">2.3 ns 恢复到 0.25 ns 内</span></td></tr>
   <tr><td>Polar DPD</td>
-      <td><span class="en">DPA tables (factory) or binned |y| vs command (self-cal)</span><span class="zh">DPA 码表（出厂）或分箱 |y| vs 命令（自校准）</span></td>
-      <td><span class="en">LTE: −37.2 → −53.3 dB; fit within 0.5 dB of exact</span><span class="zh">LTE：−37.2 → −53.3 dB；拟合与精确反演差 0.5 dB</span></td></tr>
+      <td><span class="en">DPA tables (factory) or a complex-gain spline of y vs command, inverted (self-cal)</span><span class="zh">DPA 码表（出厂）或 y 对命令的复增益样条再求逆（自校准）</span></td>
+      <td><span class="en">LTE: −37.0 → −53.3 dB; fit equals exact (EVM and ACLR)</span><span class="zh">LTE：−37.0 → −53.3 dB；拟合与精确反演相同（EVM 与 ACLR）</span></td></tr>
   <tr><td><span class="en">Two-point gain, offline</span><span class="zh">两点增益（离线）</span></td>
       <td><span class="en">LS vs the loop's exact highpass</span><span class="zh">对环路精确高通的最小二乘</span></td>
       <td><span class="en">3% injected → 3.00% estimated, one shot</span><span class="zh">注入 3% → 一发估计 3.00%</span></td></tr>
@@ -372,23 +372,25 @@
 <h2 id="measured"><span class="num">9</span><span class="en">Measured-data DPA modeling</span><span class="zh">实测数据 DPA 建模</span></h2>
 <p>
   <span class="en">Through the vendored OpenDPD data path, <code>polartx.measured</code> loads real digital-PA captures
-  (DPA_160MHz @ 640 MS/s, DPA_200MHz @ 800 MS/s), aligns them, and extracts binned AM-AM/AM-PM into a polartx DPA
+  (DPA_160MHz @ 640 MS/s, DPA_200MHz @ 800 MS/s), aligns them, and extracts AM-AM/AM-PM (one complex-gain spline, least squares) into a polartx DPA
   (LUT + LUT). The headline number: the <b>static-polar NMSE is ≈ −20 dB</b> on both devices, versus OpenDPD's
   published GMP-510 (with memory) at −39/−34 dB. That 15–19 dB gap <em>is</em> the device's memory, measured — the
-  quantitative justification for &sect;8. Running the WiFi-160 chain on the measured characteristics: −32.1 dB raw,
-  −50.0 dB with the polar LUT DPD; the remainder is memory.</span>
+  quantitative justification for &sect;8. Running the WiFi-160 chain on the measured STATIC characteristics: −32.6 dB
+  raw, −64.6 dB with the polar LUT DPD — the 10-bit code floor; put the measured memory back in the chain and the
+  same DPD buys 0.2 dB.</span>
   <span class="zh">经 vendored OpenDPD 数据通路，<code>polartx.measured</code> 加载真实数字 PA 采集
-  （DPA_160MHz @640 MS/s、DPA_200MHz @800 MS/s），对齐后分箱提取 AM-AM/AM-PM 构建 polartx DPA（LUT + LUT）。
+  （DPA_160MHz @640 MS/s、DPA_200MHz @800 MS/s），对齐后提取 AM-AM/AM-PM（一条复增益样条，最小二乘）构建 polartx DPA（LUT + LUT）。
   关键数字：两颗器件的<b>静态极坐标 NMSE 都在 ≈ −20 dB</b>，而 OpenDPD 发表的含记忆 GMP-510 是 −39/−34 dB。
-  这 15–19 dB 的差距<em>就是</em>器件记忆效应的实测值——第 8 节存在的定量理由。用实测特性跑 WiFi-160 链路：
-  裸 −32.1 dB，polar LUT DPD 后 −50.0 dB；剩下的就是记忆。</span>
+  这 15–19 dB 的差距<em>就是</em>器件记忆效应的实测值——第 8 节存在的定量理由。用实测的<b>静态</b>特性跑 WiFi-160 链路：
+  裸 −32.6 dB，polar LUT DPD 后 −64.6 dB——10 bit 码的量化底；把实测的记忆放回链路，同一个 DPD 只买 0.2 dB。</span>
 </p>
 <figure>
   <img src="img/ex09_measured_dpa.png" alt="ex09">
-  <figcaption><span class="en">ex09 — measured AM-AM scatter with LUT fits, the two devices' AM-PM (8.5° / 24.4°
-  span), and the chain spectrum on the measured device with/without polar DPD.</span>
-  <span class="zh">ex09——实测 AM-AM 散点与 LUT 拟合、两颗器件的 AM-PM（跨度 8.5°/24.4°）、实测器件上链路频谱的
-  polar DPD 前后对比。</span></figcaption>
+  <figcaption><span class="en">ex09 — measured AM-AM scatter with the static spline, the two devices' AM-PM (6.4° / 8.8°
+  span), the chain spectrum on the measured device with/without polar DPD, and the rms error against the
+  measurement by amplitude: static model alone, and with the residual memory model.</span>
+  <span class="zh">ex09——实测 AM-AM 散点与静态样条、两颗器件的 AM-PM（跨度 6.4°/8.8°）、实测器件上链路频谱的
+  polar DPD 前后对比，以及按幅度分段的对实测 rms 误差：只有静态模型，与加上残差记忆模型。</span></figcaption>
 </figure>
 
 <!-- ============================================================ -->
