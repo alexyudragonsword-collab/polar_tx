@@ -4,7 +4,15 @@ Polar TX EVM/ACLR collapses when the envelope and phase paths are not
 time-aligned (different pipeline depths, DPA vs modulator group delay).
 The estimator reuses the vendored padpd alignment stack — complex
 cross-correlation for the integer part, parabolic + cross-spectrum
-phase-slope refinement for the fraction (sub-0.01-sample class).
+phase-slope refinement for the fraction.
+
+How good it has to be is set by what runs after it.  ``PolarDPD.fit``
+through a residual skew is biased: at 14 bit 10 ps is free, 20 ps costs
+0.4 dB, 50 ps 4.5 dB.  ``estimate_env_skew`` lands within 0.5 ps in one
+pass on the 160 / 320 MHz chains and within 10 ps on LTE-20 (0.0012
+sample at worst), through a compressive DPA, a real modulator and
+its noise; a second pass is within 1 ps everywhere.  The measured
+numbers are in ``cairn/polar-dpd-fit.md``.
 """
 from __future__ import annotations
 
@@ -20,7 +28,31 @@ def estimate_env_skew(res: PolarResult, max_lag: int = 256) -> dict:
     Correlates the (AC-coupled) commanded envelope against the output
     envelope |y| — exactly what a TX self-calibration does with its
     envelope-detector observation path.  Positive skew_s = envelope late.
+
+    What it measures is the delay of the ENVELOPE against its own
+    command.  That is the AM/PM skew when the phase path has no delay
+    against its command, which is how the chain is built.  A delay
+    common to both paths — a post-DPA ``memory`` with group delay, an
+    observation path — is read here as a skew just the same, and
+    "correcting" it creates the skew it reported (a pure 0.3-sample
+    output delay: +469 ps reported, per-tone EVM -32.4 -> -26.9 dB once
+    applied).  The check is the fit that follows: after a real skew is
+    corrected, ``PolarDPD.fit``'s ``static_nmse_db`` falls to the
+    quantization floor (-20.9 -> -79.9 dB); after a common delay is
+    "corrected" it does not (-17.6 -> -20.2).
+
+    Raises ``ValueError`` for a run on a grid finer than its update
+    clock: the command is on the clock and the output on the grid, and
+    correlating the two as if they were sample-for-sample returns a
+    number that means nothing (it read -213 ns for an injected 1 ns).
     """
+    if res.y.size != res.env_cmd.size:
+        raise ValueError(
+            f"the output has {res.y.size} samples and the envelope "
+            f"command {res.env_cmd.size}: the run's grid is finer than "
+            "its update clock, so the two are not sample-for-sample.  "
+            "Measure on the update clock (oversampling == "
+            "update_oversampling)")
     x = res.env_cmd - res.env_cmd.mean()
     y = np.abs(res.y)
     y = y - y.mean()
