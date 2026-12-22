@@ -2,6 +2,16 @@
 
 本文件按倒序记录实质性进展——最新的一条在这行下面。每条保持简短，只写摘要和指针；结论沉淀进 `cairn/<topic>.md`。
 
+## 2026-12-22 · Android 编译集重测 50 / 117，改成 CI 持续验证（C6）
+
+- 旧数 42 / 101 是 8 月的实测；重测发现五个建模模块（cartesian / outphasing / rfdac / grid / gainspline）因为"没被加进列表"一直以字节码出货。
+- 实测（Py 3.11 宿主，无 .py 可回退）：解释版 / 旧 45 / 新 50 / 52 四组都是 479 passed / 2 skipped；复数幂模块 13 → 17，复数 libm 符号仍 0。
+- 机制：集合单一出处 `packaging/android_compile_set.txt`；CI `compiled-wheel` job 每次 push 重证；`check_compiled_install.py` 防"绿但测的是源码"；`test_packaging.py` 要求每个模块有决定并核对文档里的 N / M。
+- `guispec`、`webhost` 编得过但选择不编（内容公开 / 手机不导入）。
+- CI（Py 3.10）编译版与解释版都是 456 passed / 28 skipped；真交叉编译两个 ABI 各 50 模块通过，APK 67 源码 + 100 原生（构建结论，非真机）。
+- 顺带修：CI 三处 `pytest … -q` 与 addopts 叠成 `-qq`，不打印计数行。
+- 见 `cairn/android-app.md`「编译集是测出来的」下的重测段、`docs/android.md`、CHANGELOG。ROADMAP C6 已删。
+
 ## 2026-12-21 · skew 校准 → polar DPD 拟合：量过，够用；估计器两处修正
 
 - **更正担心**：`estimate_env_skew` 一遍到 0.5 ps 以内（LTE-20 9.5 ps），拟合能容忍 10 ps；不需要新的 skew 搜索。README 的"0.05 采样"是测试容差，不是实测。

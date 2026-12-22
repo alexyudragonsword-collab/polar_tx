@@ -5,7 +5,7 @@ summary: "polartx 的 Android 面（Chaquopy + WebView）：可行性闸门为�
 tags: [polartx, android, chaquopy, cython, 前端]
 contains: [decision, experience, lesson, open_question]
 created: "2026-08-25"
-updated: "2026-10-29（旧前端退役：手机与桌面只剩一份页面）"
+updated: "2026-12-22（编译集重测 50 / 117，改为 CI 持续验证 + 每个模块必须有决定）"
 related: []
 authoring_mode: ai_generated
 ---
@@ -40,7 +40,44 @@ Chaquopy 的 Python 版本由最重的二进制依赖决定。本仓的出口代
 分派 burst 长度关键字，Cython 化后签名内省**仍然可用**。这条是测出来的；
 如果不测就把 `presets` 排除掉，会平白少保护一块，理由还是假的。
 
+**重测 2026-12-22：50 / 117，而且不再靠记。** 上面的 42 / 101 是 2026-08-25 的实测，
+此后四个月没重测，包涨到 117 个模块。重测发现的不是"数字旧了"，而是**机制漏了**：
+编译集是一张写在 workflow 里的列表，新模块不在列表里就默认成字节码，没有任何检查会响。
+`cartesian`、`outphasing`、`rfdac`、`grid`、`gainspline` 五个建模模块就这样以可读字节码
+出货，而文档写的是"建模模块编译成 `.so`"。旧列表实际是 45 / 117（目录项把目录里新增的
+文件自动带进去了，所以分子也悄悄变过，只是没人知道）。
+
+现在：
+
+- 编译集只在 `packaging/android_compile_set.txt` 一处；两条 workflow 都读它。
+- CI 新增 `compiled-wheel` job：每次 push 用同一个脚本把集合编给 runner（Python 3.10），
+  装进没有源码可回退的环境，跑全量。"删掉 `.py` 后套件仍过"从一次性的手工实测变成持续的。
+- `packaging/check_compiled_install.py` 在跑套件前逐模块确认导入解析到的是 `.so`。
+  它存在的理由是一个对照实验：把源码树放上 `PYTHONPATH`，套件照样全绿，但测的是 `.py`
+  ——绿不能证明跑的是编译版。三个对照（源码树在路径上 / 旧的 45 模块 wheel /
+  `.so` 旁边放一个 `.py`）各自被它判红。
+- `tests/test_packaging.py` 要求每个模块有决定（编译 / `vendor/` / `NOT_COMPILED` 写明理由），
+  并把 README 与 `docs/android.md` 里的 "N / M" 对着源码树核对。
+
+实测（本地，Python 3.11，宿主编译器，同一环境对照）：解释版、旧 45 模块、新 50 模块、
+以及连 `guispec`/`webhost` 一起编的 52 模块，四组都是 479 passed / 2 skipped。
+CI 上（Python 3.10，be61ab5）：`compiled-wheel` 50 / 50 模块以 `.so` 导入，456 passed / 28 skipped，
+与同一提交的解释版 3.10 job 相同。真交叉编译（*Android APK* run 50936616118，构建结论，不是真机）：
+两个 ABI 各 50 个模块、`--no-undefined` 链接通过，wheel 2465 → 2683 KiB（arm64）/ 2605 → 2836 KiB（x86_64）；
+编译版 APK 里 polartx 是 67 源码 + 100 原生（上一次构建 72 + 90，证实旧集合确实是 45 而不是文档写的 42）。
+
+**顺带抓到**：对照那一步差点做不成——CI 的 `test` job 写的是 `pytest tests/ -q`，而 pyproject 已有
+`addopts = "-q"`，叠成 `-qq` 后 pytest 不打印 "N passed" 那一行（只能数进度点）。姊妹库 pll_simulator
+的 AGENTS 里记过同一个坑。三处多余的 `-q` 已去掉。
+所以 `guispec`、`webhost` 不编译是**选择**（内容本来就公开 / 手机上不导入），不是编不过。
+生成 C 里用到复数幂的模块 13 → 17 个（新进的 `outphasing`、`rfdac` 在内），
+`-DCYTHON_CCOMPLEX=0` 照旧覆盖：50 个宿主 `.so` 全扫，复数 libm 符号 0 个。
+
 ### 三个模块刻意不编译，各有理由
+
+（2026-12-22：现在是四类——`vendor/`、`appbridge.py`、`guispec.py`、`webhost.py`，外加顶层
+`__init__.py`；理由的唯一出处是 `tests/test_packaging.py` 的 `NOT_COMPILED`。下面是当时的三条。）
+
 
 - `vendor/` —— 它的价值就是**可审计的改编副本**（出处头 + 漂移检查）；
   而且那不是 polartx 自己的 IP。

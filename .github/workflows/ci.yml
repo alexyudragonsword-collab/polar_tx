@@ -51,7 +51,12 @@ jobs:
       - name: Install
         run: pip install -e .[test]
       - name: Test
-        run: pytest tests/ -q
+        # No -q here: pyproject already sets addopts = "-q", a second one
+        # makes it -qq and pytest stops printing the "N passed, M skipped"
+        # line.  The count is how a job that skipped everything is told
+        # from one that ran, and how the compiled-wheel job below is
+        # compared with this one.
+        run: pytest tests/
         # OpenDPD-dataset tests skip automatically without the dataset
         # clone; the in-browser page tests skip without Chromium; RTL golden
         # tests skip without iverilog (dedicated jobs below exercise those).
@@ -76,7 +81,7 @@ jobs:
           pip install "numpy==1.24.4" "scipy==1.10.1" "matplotlib==3.7.5" pytest
           pip install --no-deps -e .
       - name: Test at the floor
-        run: pytest tests/ -q
+        run: pytest tests/
 
   # The one page every host shows (src/polartx/webui/www): its script in
   # jsdom, the page in a real Chromium against the real bridge, and the
@@ -157,7 +162,7 @@ jobs:
       - name: Install
         run: pip install -e .[test]
       - name: RTL tests
-        run: pytest tests/test_rtl_export.py -q
+        run: pytest tests/test_rtl_export.py
 
   # Vendor drift: confirm src/polartx/vendor still matches pinned upstream.
   # Cross-repo checkout of the siblings needs a token scoped to them; if that
@@ -242,6 +247,38 @@ jobs:
             echo "::endgroup::"
           done
           exit $fail
+
+  # The compiled Android APK ships packaging/android_compile_set.txt as
+  # native code with the .py deleted.  That is a claim about behaviour --
+  # Cython is not CPython: signature introspection, dataclass machinery and
+  # closures all go through different code -- and until this job existed it
+  # was proven once by hand (2026-08-25) and then quoted for four months
+  # while the package grew from 101 modules to 117.  Same builder, same set,
+  # this runner's compiler; the phone's toolchain is android.yml's business.
+  compiled-wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # the Python the APK embeds (android/app/build.gradle.kts)
+          python-version: "3.10"
+          cache: pip
+      - name: Build the compile set for this runner
+        run: |
+          pip install build cython
+          python packaging/android_wheel.py --package polartx --host \
+            --compile "$(grep -Ev '^\s*(#|$)' packaging/android_compile_set.txt | paste -sd, -)" \
+            --work "$RUNNER_TEMP/android-wheel" --outdir "$RUNNER_TEMP/compiled-dist"
+      - name: Install it, and nothing else of polartx
+        # the wheel, not `pip install -e .`: an editable install puts src/
+        # on the path and the suite would test the .py it is meant to do
+        # without
+        run: pip install "$(ls "$RUNNER_TEMP"/compiled-dist/polartx-*.whl)[test]"
+      - name: The suite is about to run on native code, not on source
+        run: python packaging/check_compiled_install.py
+      - name: Test against the compiled wheel
+        run: pytest tests/
 
   build:
     runs-on: ubuntu-latest

@@ -72,7 +72,7 @@ gradle -p android :app:assembleDebug          # -> android/app/build/outputs/apk
 rm -f android/app/pysrc/polartx-*.tar.gz
 for abi in arm64-v8a x86_64; do
   python packaging/android_wheel.py --package polartx \
-    --compile chain,fir,selector,impairments,montecarlo,measured,presets,guiutil,phasemod,dpa,polar,metrics,cal,analysis,waveforms,export \
+    --compile "$(grep -Ev '^\s*(#|$)' packaging/android_compile_set.txt | paste -sd, -)" \
     --abi "$abi" --ndk "$ANDROID_NDK_HOME"
 done
 gradle -p android :app:assembleDebug
@@ -102,8 +102,9 @@ gradle -p android :app:assembleDebug
 它不是许可证校验，不是数据保护，也不掩盖 UI 显示的任何东西。具体地说：
 
 - **WebView 资源仍是明文**：`app.js` 把每个 bridge 方法、参数和整个 UI 流程都写着。
-- **未编译模块仍是字节码**：`vendor/`（52 个）、`__init__.py`、`appbridge.py`
-  等（上次实测时还有桌面专用的 `guiqt/` 5 个，它已随 Qt 前端删除）。
+- **未编译模块仍是字节码**：`vendor/`（63 个）、`__init__.py`、`appbridge.py`、
+  `guispec.py`、`webhost.py`（2026-12-22 重测；2026-08-25 那次是 `vendor/` 52 个，
+  另有桌面专用的 `guiqt/` 5 个，它已随 Qt 前端删除）。
 - **字面常量随编译存活**，见上表。
 - **运行时能取到的，任何能跑这个 app 的人都能取到。**
 
@@ -114,23 +115,43 @@ gradle -p android :app:assembleDebug
 
 1. 建 wheel → 装进干净 venv → 磁盘上**没有任何 `.py` 可回退**（确认 `chain.so`
    旁边没有 `chain.py`）→ 跑全量。
-2. 结果：**42 / 101 个模块编译**，**242 passed / 12 skipped**。
-   （这是 2026-08-25 那次真机构建的实测值，当时包里是 101 个模块。
-   2026-09-13 vendored 的 pllsim 子树推进到上游 `931cfaf` 后多了两个模块，
-   分母变成 103——**分子没有重测**，编译集是由构建证明出来的，不是算出来的。
-   此后 GUI 改版、金向量导出等又陆续增减，2026-11-12 按 `src/polartx` 下 .py
-   文件计是 115（含那天 C5 带进来的 `core/tdcspurs.py`）。见 `ROADMAP.md` C6。）
+2. 结果（2026-12-22 重测）：**50 / 117 个模块编译**，套件与解释版对照**逐条相同**：
+   CI 上 Python 3.10（APK 内嵌的版本）编译版与解释版都是 456 passed / 28 skipped；
+   本地 Python 3.11、装了浏览器和数据集的环境里都是 479 passed / 2 skipped。
 3. 顺带测掉一个真风险：`presets` 的 `make_waveform` 靠 `inspect.signature`
    分派 burst 长度。Cython 化后签名内省**仍然可用**——这是测出来的。
-4. 体积代价：wheel 1810 → 2030 KiB（40 → 42 个模块那一步）。
+4. 体积代价（45 → 50 个模块那一步，真交叉编译）：arm64-v8a wheel 2465 → 2683 KiB，
+   x86_64 2605 → 2836 KiB；APK 里 polartx 是 67 个源码模块 + 100 个原生对象（50 × 2 ABI），
+   上一次构建是 72 + 90。
 
-**故意不编译的**：
+这个数字现在**不靠记**：
+
+- 编译集只写在一处，`packaging/android_compile_set.txt`；*Android APK* workflow 和
+  CI 的 `compiled-wheel` job 都读它。
+- `compiled-wheel` 每次 push 都用同一个构建脚本把这个集合编给 runner（Python 3.10，
+  和 APK 里嵌的一样），装进没有源码可回退的环境（`packaging/check_compiled_install.py`
+  逐模块确认解析到的是 `.so`），再跑全量。
+- `tests/test_packaging.py` 要求 `src/polartx` 下每个模块都有一个决定：在编译集里、
+  在 `vendor/` 下、或在 `NOT_COMPILED` 里写明理由。新模块不再默认落成字节码。
+- 上面那句"50 / 117"由同一个测试对着源码树核对。
+
+为什么要这些：**2026-08-25 第一次实测是 42 / 101、242 passed / 12 skipped，之后四个月
+没人重测**。分母涨到 117 的过程中，新加的模块因为"没被加进列表"默认成了字节码——
+`cartesian`、`outphasing`、`rfdac`、`grid`、`gainspline` 五个**建模模块**就是这么漏的，
+而文档一直写着"建模模块编译成 `.so`"。重测前的旧列表实际是 45 / 117（目录项自动
+带进了目录里新增的文件），套件同样通过。
+
+**故意不编译的**（理由写在 `tests/test_packaging.py` 的 `NOT_COMPILED` 里，这里是同一份）：
 
 - `vendor/` —— 它是带出处头的**可校验改编副本**，可审计正是它的价值；
   而且那不是 polartx 自己的 IP。
-- `guiqt/` —— 桌面专用，手机上根本不导入。（已随 Qt 前端删除，2026-10-29。）
 - `appbridge.py` —— 它的**整个方法表在 `app.js` 里就是明文**，编译它保护不了
   任何尚未公开的东西（就是技能文档说的"为保护的表象付出构建面积"）。
+- `guispec.py` —— 前端契约：里面每个旋钮、范围、指标含义都会发给页面并显示出来，
+  同一条判据。**它编译后套件也过**（52 个模块那一组实测），所以这是选择，不是编不过。
+- `webhost.py` —— 桌面/浏览器宿主，手机上不导入。（同样编得过；此前这个位置上的
+  `guiqt/` 已随 Qt 前端删除，2026-10-29。）
+- 顶层 `__init__.py` —— 包的公开表面，只有名字和再导出。
 
 ---
 
@@ -151,6 +172,7 @@ NDK 的 clang 不会，而且 C99 之后隐式函数声明是**错误**不是警
 **这不是"排除掉某个坏模块"能解决的**：扫过全部 42 个模块的生成 C，
 **13 个**会真的调用 `cpow`（`fir`、`dpa/dpa`、`polar/split`、`waveforms/ble`、
 `metrics/*`、`cal/polar_dpd` …），clang 只是死在第一个上。
+（2026-12-22 按 50 个模块重扫：**17 个**，新进编译集的 `outphasing`、`rfdac` 在内。）
 
 ### `-include complex.h` 是显而易见的修法，而它**不管用**——试过了
 
@@ -172,7 +194,7 @@ libm（`pow`/`atan2`/`exp`/`log`），因此**在任何 API 级别都不依赖�
 | 检查 | 结果 |
 |---|---|
 | 不加该宏，目标文件的未定义符号 | 引用 `cpow` |
-| 加了该宏 | 复数 libm 符号 **0 个**（42 个 `.so` 全扫） |
+| 加了该宏 | 复数 libm 符号 **0 个**（42 个 `.so` 全扫；2026-12-22 宿主构建的 50 个重扫，仍是 0） |
 | 受影响函数（`_rapp_vams`，Rapp AM-AM）的输出 | 两种实现**逐位相同**（9 组参数同一 SHA） |
 | 装上后跑全量 | 242 passed / 12 skipped |
 

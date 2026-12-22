@@ -34,7 +34,7 @@ Waveform → [CFR] → polar split → 包络路径（量化/skew/DPA 幅度码�
 
 ```bash
 pip install -e .          # numpy / scipy / matplotlib
-pytest tests/             # 396 个测试函数（参数化后实收更多）：物理量断言 + 与 padpd 逐位回归
+pytest tests/             # 399 个测试函数（参数化后实收更多）：物理量断言 + 与 padpd 逐位回归
 python examples/ex01_ble_gfsk_adpll.py      # 图落在 examples/out/
 
 polartx-gui               # 工作台：本地服务 + Edge/Chrome 应用窗口，关窗即退出
@@ -42,8 +42,9 @@ polartx-gui               # 工作台：本地服务 + Edge/Chrome 应用窗口�
 polartx-gui --tab         # 改用默认浏览器的普通标签页（Ctrl+C 停止）
 ```
 
-**Android APK**：`android/` 用 Chaquopy 把真的 CPython + numpy/scipy/matplotlib 装进 APK，UI 是 WebView，计算全在本地，**零权限**。手动触发的 *Android APK* workflow 一次产出**两个** APK——解释版，以及把模块 Cython 编译成 `.so` 的编译版（上一次真机构建实测 42/101，
-见 [`docs/android.md`](docs/android.md)；包里的模块此后有增有减——2026-11-12 按 `src/polartx` 下 .py 文件计是 115——分子待重测）（`strings` 拿不到 docstring 了，但字面常量仍在——实测边界见 [`docs/android.md`](docs/android.md)）。两者由 `inspect_apk.py` 门禁证明确实不同。
+**Android APK**：`android/` 用 Chaquopy 把真的 CPython + numpy/scipy/matplotlib 装进 APK，UI 是 WebView，计算全在本地，**零权限**。手动触发的 *Android APK* workflow 一次产出**两个** APK——解释版，以及把模块 Cython 编译成 `.so` 的编译版（50 / 117 个模块），这个集合由 CI 的 `compiled-wheel` job 每次 push 重新证明——同一集合编给 runner、
+删掉 `.py` 后全量套件仍过（**更正 2026-12-22**：原写"上一次真机构建实测 42/101……分子待重测"，那是 2026-08-25 的数；
+其间新加的五个建模模块因为没人把它们加进列表，一直以字节码出货，见 [`docs/android.md`](docs/android.md)）（`strings` 拿不到 docstring 了，但字面常量仍在——实测边界见 [`docs/android.md`](docs/android.md)）。两者由 `inspect_apk.py` 门禁证明确实不同。
 
 **Windows 免安装 exe**：两条手动触发的 GitHub Actions 各打一个 onefile exe——`windows-exe`（PyInstaller：快、自解压）和 `windows-exe-nuitka`（Nuitka：MSVC 真编译、启动快、构建慢）。exe 就是 `polartx-gui`：起本地服务、用 Windows 自带的 Edge 开应用窗口，关窗即退出（控制台窗口保留，是服务日志）。上传前在 runner 上用 `packaging/smoke_webhost.py` 冒烟：页面及其资源、bridge、一次工作台运行、桌面专属的 RTL 导出，全部经冻结后的 exe。从 Actions → Run workflow 触发，下载 `polartx-gui[-nuitka]`。
 

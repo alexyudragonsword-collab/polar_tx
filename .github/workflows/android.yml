@@ -85,9 +85,12 @@ jobs:
 
       - name: Cross-compile one wheel per ABI
         # The compile set is a claim that the suite still passes with these
-        # .py files deleted.  Verified on this repository: 42 of 101 modules
-        # compiled, 242 passed / 12 skipped against the installed wheel with
-        # no .py to fall back to.  Changing this list means re-running that.
+        # .py files deleted.  It is not restated here: the set lives in
+        # packaging/android_compile_set.txt, and the compiled-wheel job in
+        # ci.yml re-proves the claim on every push by building the same set
+        # for the runner and running the whole suite against it with no .py
+        # to fall back to.  What only THIS job can show is that the set
+        # cross-compiles and links for the phone (-Wl,--no-undefined).
         run: |
           # the sdist must go: with both present Chaquopy still has a
           # pure-Python polartx to resolve, and this second APK could
@@ -95,7 +98,7 @@ jobs:
           rm -f android/app/pysrc/polartx-*.tar.gz
           for abi in arm64-v8a x86_64; do
             python packaging/android_wheel.py --package polartx \
-              --compile chain,fir,selector,impairments,montecarlo,measured,presets,guiutil,phasemod,dpa,polar,metrics,cal,analysis,waveforms,export \
+              --compile "$(grep -Ev '^\s*(#|$)' packaging/android_compile_set.txt | paste -sd, -)" \
               --abi "$abi" --ndk "$NDK"
           done
           ls -la android/app/pysrc/
@@ -157,9 +160,12 @@ jobs:
             echo "$apk: page present"
           done
       - name: Prove the two APKs actually differ
+        # every entry of the set, not a sample: a module that fell out of
+        # the compiled build is exactly what a sample of four would miss
         run: |
           set -o pipefail
+          set="$(grep -Ev '^\s*(#|$)' packaging/android_compile_set.txt | paste -sd, -)"
           python packaging/inspect_apk.py out/polartx-interpreted-debug.apk \
-            --package polartx --pure chain,phasemod,dpa,metrics
+            --package polartx --pure "$set"
           python packaging/inspect_apk.py out/polartx-compiled-debug.apk \
-            --package polartx --native chain,phasemod,dpa,metrics
+            --package polartx --native "$set"
