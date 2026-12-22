@@ -2,6 +2,13 @@
 
 本文件按倒序记录实质性进展——最新的一条在这行下面。每条保持简短，只写摘要和指针；结论沉淀进 `cairn/<topic>.md`。
 
+## 2026-12-22 · 上游线性模型缺保持：已提 pll_simulator#94
+
+- 用户决定提。提之前在上游 main（24b4d64）上用 stock 预置重跑，不依赖 polar_tx：结论成立。
+- 多出一条本仓看不到的后果：`adpll_100m_10p05g` 的 `analyze().jitter_fs` 118.09 fs 里含 fref 处的镜像，只积到 fref/2 是 105.60 fs（`simulate()` 105.87）。
+- re-vendor 时 `adpll_rxband` 的保持因子可能重复乘，`tests/test_rxband.py` 会红——到时拿掉 polartx 侧的因子。
+- 见 `cairn/rxband-noise.md`「留给上游的」、ROADMAP B3。
+
 ## 2026-12-22 · RX 频段噪声预算与时域对上；adpll_rxband 改连续时间口径（B3）
 
 - B3 的前提（"超出 Welch 分辨能力，要极长记录"）没被量过，量了不成立：DTC 路径 ±0.2 dB / 0.06 s，ADPLL 事件引擎载波上 −0.3…+1.8 dB / 0.4 s。限制是引擎采样率，不是记录。

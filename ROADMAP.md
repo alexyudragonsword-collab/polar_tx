@@ -98,7 +98,8 @@ PA_DPD `data/complete.py` 格式的 npz，至少含 `step` 与 `burst` 两组，
 - **vendored 的 ADPLL 线性预算是采样数据模型，不带调谐字的保持**：`dco_quant` 带一个 sinc²，TDC / 参考
   路径不带，fref 附近还有一个带内噪声的镜像。`adpll_rxband` 已在 polartx 侧补成连续时间口径（LTE-20：
   45 MHz −143.0 → −144.6，80 MHz −147.3 → −151.6，120 MHz −137.2 → −154.3），vendor 没动。
-  这是上游的建模口径，要不要给 `pll_simulator` 提 issue 等你定。
+  这是上游的建模口径，已提给上游：pll_simulator#94（2026-12-22）。上游定了口径、下次 re-vendor 时，
+  `adpll_rxband` 里补的保持因子要对着新模型重新核一遍，别乘两次。
 
 ### B4. Doherty / 多核合路没有实测对照
 
