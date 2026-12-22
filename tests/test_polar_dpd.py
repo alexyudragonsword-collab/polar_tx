@@ -5,8 +5,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from polartx.cal import corrected_chain_config, estimate_env_skew
 from polartx.cal.polar_dpd import FIT_KNOTS, PolarDPD
-from polartx.chain import ChainConfig, PolarTX
+from polartx.chain import ChainConfig, PolarTX, advance
 from polartx.dpa import DPA, DPAConfig
 from polartx.phasemod import IdealPhaseModulator
 from polartx.presets import lte20_adpll, wifi_dtc
@@ -170,6 +171,82 @@ def test_fit_reports_what_a_static_table_cannot_explain():
     assert skewed.fit_info["static_nmse_db"] > -35.0    # measured -28.2
     # and the bias is real: scored on the chain WITHOUT the skew
     assert skew_res.evm().db > clean_res.evm().db + 15  # measured 26.2
+
+
+def _measure(cfg, memory=None, seed=1):
+    return PolarTX(cfg, IdealPhaseModulator(), DPA(STATIC_CFG),
+                   memory=memory).run(_wifi(seed), noise=False)
+
+
+def test_skew_calibration_then_fit_reaches_the_exact_tables():
+    """The order a self-cal has to run in, end to end: estimate the
+    AM/PM skew, take it out, THEN fit the tables.  Fitted through the
+    200 ps the tables are 26 dB off; one pass of the estimator leaves
+    0.4 ps, which the fit does not feel (leftover back at -80 dB) though
+    the chain itself still does at a 14-bit floor (-80.7 against -83.9);
+    a second pass closes that."""
+    dpa = DPA(STATIC_CFG)
+    e_exact = _static(STATIC_CFG, "exact")[0].evm().db
+    cfg = replace(CHAIN, env_skew_s=200e-12)
+    evm, leftover = [], []
+    for _ in range(2):
+        est = estimate_env_skew(_measure(cfg))
+        cfg = corrected_chain_config(cfg, est["skew_s"])
+        dpd = PolarDPD.fit(_measure(cfg))
+        leftover.append(dpd.fit_info["static_nmse_db"])
+        evm.append(PolarTX(cfg, IdealPhaseModulator(), dpa, dpd=dpd).run(
+            _wifi(7), noise=False).evm().db)
+        if len(evm) == 1:
+            assert abs(cfg.env_skew_s) < 2e-12          # measured 0.42 ps
+    assert leftover[0] < -70.0                          # measured -80.1
+    assert evm[0] < e_exact + 5.0                       # measured +3.2
+    assert evm[1] < e_exact + 0.5                       # measured 0.0
+
+
+def test_fit_does_not_feel_the_skew_the_estimator_leaves():
+    """Where the bound on the skew estimator comes from: the tables
+    fitted through a residual skew, scored on the chain without it."""
+    def through(skew_s):
+        return _static(STATIC_CFG, "fit",
+                       fit_cfg=replace(CHAIN, env_skew_s=skew_s))
+    e_exact = _static(STATIC_CFG, "exact")[0].evm().db
+    assert through(10e-12)[0].evm().db < e_exact + 0.5  # measured 0.1
+    assert through(50e-12)[0].evm().db > e_exact + 3.0  # measured 4.5
+    # and the leftover sees a skew long before the tables do
+    assert (through(1e-12)[1].fit_info["static_nmse_db"]
+            > through(0.0)[1].fit_info["static_nmse_db"] + 6.0)   # 11.0
+
+
+def test_a_delay_common_to_both_paths_is_not_a_skew_and_the_fit_says_so():
+    """The skew estimator measures the envelope's delay against its
+    command.  A delay AFTER the DPA delays envelope and phase alike: no
+    skew at all, yet it reads as one, and applying the "correction"
+    creates the skew it reported.  Nothing in the estimate tells the two
+    apart; the fit that follows does: after a real skew is corrected the
+    static model explains the measurement, after a common delay is
+    "corrected" it still does not."""
+    late = 0.3                                    # samples, 469 ps here
+    def common(y):
+        return advance(y, -late)
+
+    est = estimate_env_skew(_measure(CHAIN, common))
+    assert est["skew_samples"] == pytest.approx(late, abs=0.01)
+    wrong = corrected_chain_config(CHAIN, est["skew_s"])
+    after_common = PolarDPD.fit(_measure(wrong, common))
+    assert after_common.fit_info["static_nmse_db"] > -30.0   # measured -20.2
+
+    real = replace(CHAIN, env_skew_s=est["skew_s"])  # the same size, a skew
+    fixed = corrected_chain_config(real,
+                                   estimate_env_skew(_measure(real))["skew_s"])
+    after_skew = PolarDPD.fit(_measure(fixed))
+    assert after_skew.fit_info["static_nmse_db"] < -70.0     # measured -79.9
+
+    # and the damage of believing it, at the receiver's own equalization
+    def per_tone(cfg):
+        return PolarTX(cfg, IdealPhaseModulator(), DPA(STATIC_CFG),
+                       memory=common).run(_wifi(7), noise=False).evm(
+                           equalize="per_tone").db
+    assert per_tone(wrong) > per_tone(CHAIN) + 3.0           # measured 5.5
 
 
 def test_fit_refuses_measurements_it_would_misread():

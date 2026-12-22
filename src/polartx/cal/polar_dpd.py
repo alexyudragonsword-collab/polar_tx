@@ -96,9 +96,13 @@ class PolarDPD:
         static model leaves unexplained.  On a static DPA it sits at the
         quantization floor.  A path skew or memory raises it, and the
         fitted curve is then biased (a delayed envelope regresses toward
-        the mean of the command it is paired with): calibrate the skew
-        first (``cal.skew``), and expect a static table to be the wrong
-        tool for memory.
+        the mean of the command it is paired with).  Calibrate the skew
+        first: one pass of ``cal.estimate_env_skew`` leaves under 0.5 ps
+        on the wideband chains, and the fit does not feel a residual
+        below ~10 ps (50 ps costs 4.5 dB at 14 bit).  The leftover is
+        also the acceptance test of that calibration — 1 ps of skew
+        already lifts it 11 dB off the 14-bit floor.  Expect a static
+        table to be the wrong tool for memory.
 
         Raises ``ValueError`` for a measurement taken through a DPD (the
         fit would be the residual of that DPD, not the DPA's curve), for
