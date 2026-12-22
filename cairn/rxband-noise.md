@@ -96,4 +96,19 @@ LTE-20 的数字因此变了（ex06 打印）：
 
 vendored 的 pllsim 线性模型里，`DcoQuantPhase` 带一个 sinc²，TDC / 参考路径一个都不带，没有一项带完整的保持。
 在 fref/2 以内与**采样**的时域引擎比，TDC 路径是自洽的，`dco_quant` 在靠近 fref/2 处差到 3.9 dB。
-这是上游的建模口径问题，本仓不改 vendor；是否给 pll_simulator 提 issue 待定（ROADMAP B3）。
+这是上游的建模口径问题，本仓不改 vendor。
+
+**已提给上游：pll_simulator#94（2026-12-22）**。提之前在上游 main（24b4d64，比 vendored 的 bc64cb2 新）上用它的
+stock 预置重跑了一遍，不依赖 polar_tx，结论同样成立，而且多出一条在本仓看不到的后果：
+
+- `adpll_100m_10p05g`（fref 100 MHz）的 `analyze()` 默认网格到 1 GHz、默认 `int_band` 到 100 MHz = fref，
+  fref 处的镜像（99.9 MHz 处 −115.7 dBc/Hz，就是带内平台）进了 `jitter_fs`：118.09 fs，只积到 fref/2 是
+  105.60 fs，`simulate()`（积到 45 MHz）是 105.87 fs。bang-bang 预置 141.83 → 109.20 fs。
+- DCO 自身噪声置零后，引擎连续时间波形与"各项 × 保持因子"相差 0.1–0.9 dB（10–150 MHz）；与 `analyze()`
+  原样相比 45 MHz 低 3.8 dB、90 MHz 低 38 dB。
+- 采样记录在 30 / 45 MHz 比 `analyze()` 高 0.9 / 2.4 dB，全部来自 `dco_quant`（采样口径下它是平坦的）。
+
+本仓的 LTE-20 不受 jitter 那一条影响：polartx 不用 vendored 的 `jitter_fs`，`adpll_rxband` 已是连续时间口径。
+
+**re-vendor 时要做的**（pitfall）：上游如果把保持因子加进 `analyze()`，`adpll_rxband` 里那一层就会重复乘。
+`tests/test_rxband.py` 会红（它拿引擎的连续时间波形对 `ldbc_hz`），到时把 polartx 侧的因子拿掉，而不是放宽容差。
