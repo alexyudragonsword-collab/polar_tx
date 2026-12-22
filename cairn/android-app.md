@@ -61,6 +61,14 @@ Chaquopy 的 Python 版本由最重的二进制依赖决定。本仓的出口代
 
 实测（本地，Python 3.11，宿主编译器，同一环境对照）：解释版、旧 45 模块、新 50 模块、
 以及连 `guispec`/`webhost` 一起编的 52 模块，四组都是 479 passed / 2 skipped。
+CI 上（Python 3.10，be61ab5）：`compiled-wheel` 50 / 50 模块以 `.so` 导入，456 passed / 28 skipped，
+与同一提交的解释版 3.10 job 相同。真交叉编译（*Android APK* run 50936616118，构建结论，不是真机）：
+两个 ABI 各 50 个模块、`--no-undefined` 链接通过，wheel 2465 → 2683 KiB（arm64）/ 2605 → 2836 KiB（x86_64）；
+编译版 APK 里 polartx 是 67 源码 + 100 原生（上一次构建 72 + 90，证实旧集合确实是 45 而不是文档写的 42）。
+
+**顺带抓到**：对照那一步差点做不成——CI 的 `test` job 写的是 `pytest tests/ -q`，而 pyproject 已有
+`addopts = "-q"`，叠成 `-qq` 后 pytest 不打印 "N passed" 那一行（只能数进度点）。姊妹库 pll_simulator
+的 AGENTS 里记过同一个坑。三处多余的 `-q` 已去掉。
 所以 `guispec`、`webhost` 不编译是**选择**（内容本来就公开 / 手机上不导入），不是编不过。
 生成 C 里用到复数幂的模块 13 → 17 个（新进的 `outphasing`、`rfdac` 在内），
 `-DCYTHON_CCOMPLEX=0` 照旧覆盖：50 个宿主 `.so` 全扫，复数 libm 符号 0 个。

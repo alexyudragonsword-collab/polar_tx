@@ -26,6 +26,14 @@ release 分组。
   | 再加 `guispec`、`webhost` | 52 / 117 | 479 passed / 2 skipped |
   宿主 wheel 2776 → 3020 KiB。生成 C 里用到复数幂的模块 13 → 17 个，`-DCYTHON_CCOMPLEX=0` 照旧覆盖
   （50 个 `.so` 全扫，复数 libm 符号 0 个）。
+- **CI 上的实测**（be61ab5）：`compiled-wheel`（Python 3.10）50 / 50 模块以 `.so` 导入，456 passed / 28 skipped，
+  与同一提交的解释版 3.10 job 相同。*Android APK* workflow（run 50936616118，构建结论，不是真机运行）：
+  两个 ABI 各交叉编译 50 个模块并以 `--no-undefined` 链接通过；wheel 2465 → 2683 KiB（arm64-v8a）、
+  2605 → 2836 KiB（x86_64）；编译版 APK 里 polartx 是 67 个源码模块 + 100 个原生对象（上一次构建 72 + 90），
+  APK 门禁 42 项全过。
+- **顺带修**：CI 的 `test` / `test-floor` / `test-rtl` 三个 job 写的是 `pytest … -q`，与 pyproject 的
+  `addopts = "-q"` 叠成 `-qq`，pytest 因此不打印 "N passed, M skipped" 那一行——上面那条对照是数进度点数出来的。
+  三处 `-q` 已去掉。
 - **改成持续验证**：
   - 编译集只在 `packaging/android_compile_set.txt` 一处，两条 workflow 都读它。
   - CI 新增 `compiled-wheel` job：每次 push 把同一集合编给 runner（Python 3.10，与 APK 内嵌的一致），

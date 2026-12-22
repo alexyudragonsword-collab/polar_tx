@@ -115,11 +115,14 @@ gradle -p android :app:assembleDebug
 
 1. 建 wheel → 装进干净 venv → 磁盘上**没有任何 `.py` 可回退**（确认 `chain.so`
    旁边没有 `chain.py`）→ 跑全量。
-2. 结果（2026-12-22 重测）：**50 / 117 个模块编译**，套件与解释版对照**逐条相同**
-   （同一环境、Python 3.11、宿主编译器：都是 479 passed / 2 skipped）。
+2. 结果（2026-12-22 重测）：**50 / 117 个模块编译**，套件与解释版对照**逐条相同**：
+   CI 上 Python 3.10（APK 内嵌的版本）编译版与解释版都是 456 passed / 28 skipped；
+   本地 Python 3.11、装了浏览器和数据集的环境里都是 479 passed / 2 skipped。
 3. 顺带测掉一个真风险：`presets` 的 `make_waveform` 靠 `inspect.signature`
    分派 burst 长度。Cython 化后签名内省**仍然可用**——这是测出来的。
-4. 体积代价（宿主 wheel）：2776 → 3020 KiB（45 → 50 个模块那一步）。
+4. 体积代价（45 → 50 个模块那一步，真交叉编译）：arm64-v8a wheel 2465 → 2683 KiB，
+   x86_64 2605 → 2836 KiB；APK 里 polartx 是 67 个源码模块 + 100 个原生对象（50 × 2 ABI），
+   上一次构建是 72 + 90。
 
 这个数字现在**不靠记**：
 

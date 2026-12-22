@@ -51,7 +51,12 @@ jobs:
       - name: Install
         run: pip install -e .[test]
       - name: Test
-        run: pytest tests/ -q
+        # No -q here: pyproject already sets addopts = "-q", a second one
+        # makes it -qq and pytest stops printing the "N passed, M skipped"
+        # line.  The count is how a job that skipped everything is told
+        # from one that ran, and how the compiled-wheel job below is
+        # compared with this one.
+        run: pytest tests/
         # OpenDPD-dataset tests skip automatically without the dataset
         # clone; the in-browser page tests skip without Chromium; RTL golden
         # tests skip without iverilog (dedicated jobs below exercise those).
@@ -76,7 +81,7 @@ jobs:
           pip install "numpy==1.24.4" "scipy==1.10.1" "matplotlib==3.7.5" pytest
           pip install --no-deps -e .
       - name: Test at the floor
-        run: pytest tests/ -q
+        run: pytest tests/
 
   # The one page every host shows (src/polartx/webui/www): its script in
   # jsdom, the page in a real Chromium against the real bridge, and the
@@ -157,7 +162,7 @@ jobs:
       - name: Install
         run: pip install -e .[test]
       - name: RTL tests
-        run: pytest tests/test_rtl_export.py -q
+        run: pytest tests/test_rtl_export.py
 
   # Vendor drift: confirm src/polartx/vendor still matches pinned upstream.
   # Cross-repo checkout of the siblings needs a token scoped to them; if that
