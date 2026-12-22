@@ -83,11 +83,22 @@ PA_DPD `data/complete.py` 格式的 npz，至少含 `step` 与 `burst` 两组，
 另一条留待后定：供电推压（`SupplyConfig`）仍是解析构造，
 而且它的 τ 是 AM→PM 的供电网络时间常数，不能拿 AM→AM 的热 τ 去填。
 
-### B3. 远端噪底只有解析预算
+### B3. RX 频段噪声：fref/2 以外 DCO 自身的噪声没有仿真对照；上游线性模型缺保持
 
-−160 dBc/Hz @ 80 MHz 这类指标超出可行记录长度的 Welch 分辨能力，
-目前靠 `analysis/responses.py` 的解析噪声预算。**这是物理限制不是偷懒**，
-但意味着这类数字没有仿真交叉验证。要验证需要极长记录 + 频段抽取，代价要先算。
+**更正 2026-12-22**：这一条原写"远端噪底超出可行记录长度的 Welch 分辨能力……这是物理限制不是偷懒……
+要验证需要极长记录"。量了，不成立：相位路径的预算几秒就能和时域对上（开环 DTC ±0.2 dB，ADPLL 事件引擎
+载波上 −0.3…+1.8 dB），已经固定成测试（`tests/test_rxband.py`，`cairn/rxband-noise.md`）。预算也不在
+`analysis/responses.py`，在 `metrics/rxband.py`。
+
+真正剩下的两件：
+
+- **fref/2 以外，DCO 自身的噪声是输入规格，不是结果**。事件引擎每个参考周期走一步，只在参考时刻有
+  DCO 噪声；`adpll_rxband` 在那里用自由振荡的 Leeson 曲线，没有任何仿真验证它。要验证得有一个
+  周期内过采样的 DCO 噪声模型——那是 vendored pllsim 的事。
+- **vendored 的 ADPLL 线性预算是采样数据模型，不带调谐字的保持**：`dco_quant` 带一个 sinc²，TDC / 参考
+  路径不带，fref 附近还有一个带内噪声的镜像。`adpll_rxband` 已在 polartx 侧补成连续时间口径（LTE-20：
+  45 MHz −143.0 → −144.6，80 MHz −147.3 → −151.6，120 MHz −137.2 → −154.3），vendor 没动。
+  这是上游的建模口径，要不要给 `pll_simulator` 提 issue 等你定。
 
 ### B4. Doherty / 多核合路没有实测对照
 

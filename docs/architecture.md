@@ -73,8 +73,8 @@ src/polartx/
 │   ├── ble_metrics.py  BLE 调制质量：Δf、瞬态 ACP（stylized RF-PHY 口径）
 │   ├── dpsk.py       EDR DPSK 载荷的差分 EVM（DEVM）
 │   ├── ofdm_rx.py    接收机式 OFDM EVM：preamble 信道估计 + pilot CPE 跟踪
-│   └── rxband.py     双工偏置处的 RX 频段噪声——FDD polar TX 的经典预算
-├── analysis/responses.py  解析对照：环路响应、量化噪底、ZOH sinc 与镜像、噪声预算
+│   └── rxband.py     双工偏置处的 RX 频段噪声——FDD polar TX 的经典预算（连续时间口径，与时域引擎对过）
+├── analysis/responses.py  解析对照：DTC / 包络量化噪底、INL 杂散、ZOH sinc 与镜像（RX 频段噪声预算在 metrics/rxband.py）
 ├── grid.py           仿真网格 vs DTC/DPA 更新时钟：一次运行的网格够不够细（报告 conventions 的 grid 条，
 │                     与 array_tx `disclaimer_for` 同口径）与收敛判定 `grid_verdict`（ex22）
 ├── gainspline.py     静态模型的估计器：`y ≈ u·G(幅度)`，G 为三次 B 样条复增益的最小二乘闭式解；
@@ -233,6 +233,10 @@ sibling checkout 因此钉 `08b9725`，`44cbcb3` 是它的祖先，靠 `fetch-de
   `chain.hold_onto_grid`），只有双抽头 FIR 链的时钟仍是它的网格。
 - 各制式 mask/SEM 是**工程化模板**（`source="stylized"`），不是认证限值；
   `MaskSpec.is_conformance` 为此存在。
-- 远端噪底（如 −160 dBc/Hz @ 80 MHz）超出可行记录长度的 Welch 分辨能力，
-  这类指标以解析预算（`analysis/responses.py`）为主。
+- RX 频段的相位噪声是解析预算（`metrics/rxband.py`），在时域引擎够得着的范围内与它对过
+  （`tests/test_rxband.py`）。`adpll_rxband` 报的是**连续时间**口径（调谐字保持一个参考周期），
+  不是 vendored 环路分析的采样数据口径——LTE-20 上两者在 45 MHz 差 1.6 dB、80 MHz 差 4.3 dB。
+  超过 fref/2 时 DCO 自身的噪声是输入规格，没有仿真对照（`cairn/rxband-noise.md`）。
+  （**更正 2026-12-22**：原写"远端噪底超出可行记录长度的 Welch 分辨能力，以 `analysis/responses.py`
+  的解析预算为主"。分辨能力不是限制，量过是几秒；预算也不在那个模块里。）
 - 信道编码刻意排除：TX 损伤链路上没有任何指标在比特映射之后测量。
