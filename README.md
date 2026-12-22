@@ -34,7 +34,7 @@ Waveform → [CFR] → polar split → 包络路径（量化/skew/DPA 幅度码�
 
 ```bash
 pip install -e .          # numpy / scipy / matplotlib
-pytest tests/             # 399 个测试函数（参数化后实收更多）：物理量断言 + 与 padpd 逐位回归
+pytest tests/             # 403 个测试函数（参数化后实收更多）：物理量断言 + 与 padpd 逐位回归
 python examples/ex01_ble_gfsk_adpll.py      # 图落在 examples/out/
 
 polartx-gui               # 工作台：本地服务 + Edge/Chrome 应用窗口，关窗即退出
@@ -98,7 +98,7 @@ src/polartx/
 ├── impairments.py     # 分数延迟 skew、ZOH、包络量化
 ├── cal/               # skew / 两点增益（含在线 LMS）/ DTC LUT / polar DPD / GMP 记忆 DPD
 ├── metrics/           # EVM/ACLR/PSD/mask/SEM/BLE Δf/EDR DEVM/接收机式 EVM/RX 频段噪声
-├── analysis/          # 解析对照：环路响应、量化噪底、INL 杂散、ZOH 镜像、噪声预算
+├── analysis/          # 解析对照：DTC / 包络量化噪底、INL 杂散、ZOH 镜像（RX 频段噪声预算在 metrics/）
 ├── measured.py        # 实测数据通路（OpenDPD 格式）→ 测量定标 DPA
 ├── montecarlo.py      # 良率分析（spec 化、进程池并行）
 ├── export/rtl.py      # 定点化 + Verilog / Verilog-AMS 导出 + 金向量
