@@ -10,6 +10,36 @@ release 分组。
 
 ## 未发布 / Unreleased
 
+### Android 编译集重测，并且不再靠记（ROADMAP C6，2026-12-22）
+
+- **为什么**：`docs/android.md` 的"42 / 101 个模块编译"是 2026-08-25 的实测，之后包涨到 117 个模块，
+  分子四个月没重测。编译集是一个断言——"删掉这些 `.py` 后套件仍过"——断言只被证明过那一次。
+- **重测发现的是机制漏了，不只是数字旧了**：编译集是写在 workflow 里的一张列表，新模块不在列表里
+  就默认以字节码出货，没有任何检查会响。`cartesian`、`outphasing`、`rfdac`、`grid`、`gainspline`
+  五个**建模模块**就是这么漏的，而文档写的是"建模模块编译成 `.so`"。
+- **实测**（Python 3.11，宿主编译器，干净 venv，无 `.py` 可回退；同一环境的解释版作对照）：
+  | 集合 | 模块 | 套件 |
+  |---|---|---|
+  | 解释版（对照） | 0 / 117 | 479 passed / 2 skipped |
+  | 旧列表 | 45 / 117 | 479 passed / 2 skipped |
+  | **新集合**（+ 上面五个） | **50 / 117** | 479 passed / 2 skipped |
+  | 再加 `guispec`、`webhost` | 52 / 117 | 479 passed / 2 skipped |
+  宿主 wheel 2776 → 3020 KiB。生成 C 里用到复数幂的模块 13 → 17 个，`-DCYTHON_CCOMPLEX=0` 照旧覆盖
+  （50 个 `.so` 全扫，复数 libm 符号 0 个）。
+- **改成持续验证**：
+  - 编译集只在 `packaging/android_compile_set.txt` 一处，两条 workflow 都读它。
+  - CI 新增 `compiled-wheel` job：每次 push 把同一集合编给 runner（Python 3.10，与 APK 内嵌的一致），
+    装进没有源码的环境跑全量。
+  - `packaging/check_compiled_install.py`：跑套件前逐模块确认解析到的是 `.so`。把源码树放上
+    `PYTHONPATH` 时套件照样全绿但测的是 `.py`，所以"绿"本身不能证明跑的是编译版；这个脚本对
+    三种对照（源码树在路径上 / 旧 45 模块 wheel / `.so` 旁有 `.py`）各自判红。
+  - `tests/test_packaging.py`：每个模块必须有决定（在集合里 / `vendor/` / `NOT_COMPILED` 写明理由）；
+    README 与 `docs/android.md` 的 "N / M" 对着源码树核对；两条 workflow 和 `docs/android.md` 的构建说明不许再手写列表（后者里还躺着旧列表的第三份副本）。
+    十种改坏各自变红。
+  - *Android APK* workflow 的 APK 门禁从抽查 4 项改为核对整个集合。
+- **不编译的**：`vendor/`、`appbridge.py`（原有理由）；`guispec.py`（前端契约，内容都会显示在页面上）、
+  `webhost.py`（手机上不导入）——后两个编译后套件也过，所以是选择不是编不过。
+
 ### skew 校准 → polar DPD 拟合这条序列量过了；skew 估计器两处修正（2026-12-21）
 
 - **为什么**：上一条把"在带 skew 的链路上拟合是有偏的，先校 skew 再拟合"写进了 docstring 和 cairn，

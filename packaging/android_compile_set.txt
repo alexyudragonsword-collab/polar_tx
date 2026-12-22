@@ -1,0 +1,40 @@
+# The modules the compiled APK ships as native code instead of bytecode.
+# One entry per line, relative to src/polartx; a directory means every .py
+# under it.  Read by packaging/android_wheel.py --compile in two places:
+#
+#   .github/workflows/android.yml   cross-compiles this set for the phone
+#   .github/workflows/ci.yml        (compiled-wheel) builds the same set for
+#                                   the runner, installs it with no .py to
+#                                   fall back to, and runs the whole suite
+#
+# The set is a claim: the suite still passes with these .py files deleted.
+# The second job is what keeps that claim measured on every push instead of
+# remembered from the last time someone ran it by hand.
+#
+# A module that is in neither this file nor NOT_COMPILED in
+# tests/test_packaging.py fails that test: a new module has to be given a
+# decision, it does not get "bytecode" by default.  (That default is how
+# five modelling modules -- cartesian, outphasing, rfdac, grid, gainspline --
+# shipped readable for months while the docs said the models were compiled.)
+
+chain
+fir
+selector
+impairments
+montecarlo
+measured
+gainspline
+presets
+guiutil
+grid
+cartesian
+outphasing
+rfdac
+phasemod
+dpa
+polar
+metrics
+cal
+analysis
+waveforms
+export
