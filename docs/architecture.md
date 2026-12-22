@@ -58,7 +58,7 @@ src/polartx/
 │                     字段忽略并告警；CartesianResult 自带同名指标方法
 ├── impairments.py    分数延迟 skew 注入、ZOH、包络量化
 ├── cal/              校准
-│   ├── skew.py       AM/PM 路径延迟失配：估计 + 修正
+│   ├── skew.py       AM/PM 路径延迟失配：估计（包络检波式 / 与公共延迟联合）+ 修正
 │   ├── twopoint.py   两点调制直接路径增益标定（离线估计器；在线 LMS 在调制器里）
 │   ├── dp_cal_fixed.py  在线两点增益 sign-sign LMS 的定点版（逐位真值，可直接挂 `dp_cal`；
 │   │                 RTL 对照用 `golden_trace`；只依赖 numpy，可单独 vendor）
