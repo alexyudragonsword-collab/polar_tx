@@ -1,4 +1,4 @@
-# Vendored from pll_simulator@bc64cb2: src/pllsim/blocks/oscillator.py
+# Vendored from pll_simulator@59c3adf: src/pllsim/blocks/oscillator.py
 # Adapted-copy policy: see src/polartx/vendor/__init__.py
 """Behavioral controlled oscillator (VCO/DCO).
 

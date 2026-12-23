@@ -182,9 +182,10 @@ CPE **两种口径都不去除**；这些预设里 CPE 只有 0.01–0.6°（LO 
 commit 与路径，`tools/vendor_check.py` + CI 的 `vendor-drift` job 每次 push
 校验漂移。改 vendored 文件的规矩见 `CONTRIBUTING.md` §3。
 
-**pin 是按文件记的**：`pllsim` 子树 2026-12-11 起全部在上游 `bc64cb2`（拨一格审计的修复，
-`analyze()` 开始读 `tdc.gain_error`；三方合并进本仓扩展过的 `arch/adpll.py`；2026-11-18 起是
-`3d8611f`，扣除式 TDC dither；2026-11-12 起是 `5564c64`）。再往前
+**pin 是按文件记的**：`pllsim` 子树 2026-12-23 起全部在上游 `59c3adf`（`analyze()` 报告连续时间
+输出，参考时刻上的读数另给 `pn_sampled`——pll_simulator#94，本仓提的；三方合并进本仓扩展过的
+`arch/adpll.py`，0 冲突；2026-12-11 起是 `bc64cb2`，拨一格审计的修复、`analyze()` 开始读
+`tdc.gain_error`；2026-11-18 起是 `3d8611f`，扣除式 TDC dither；2026-11-12 起是 `5564c64`）。再往前
 `arch/adpll.py` 与 `arch/frac.py` 停在 `d7be4712`（上游把逐周期循环搬进了 jit kernel，
 本仓的 `dp_cal` 钩子每周期回调 Python 对象，装不进去）；现在 `dp_cal` 是内核里的一个
 步进函数加状态向量，和上游自己的 TDC 周期 / Kdco 校准器同一种做法，`pin_frozen`
@@ -234,9 +235,13 @@ sibling checkout 因此钉 `08b9725`，`44cbcb3` 是它的祖先，靠 `fetch-de
 - 各制式 mask/SEM 是**工程化模板**（`source="stylized"`），不是认证限值；
   `MaskSpec.is_conformance` 为此存在。
 - RX 频段的相位噪声是解析预算（`metrics/rxband.py`），在时域引擎够得着的范围内与它对过
-  （`tests/test_rxband.py`）。`adpll_rxband` 报的是**连续时间**口径（调谐字保持一个参考周期），
-  不是 vendored 环路分析的采样数据口径——LTE-20 上两者在 45 MHz 差 1.6 dB、80 MHz 差 4.3 dB。
-  超过 fref/2 时 DCO 自身的噪声是输入规格，没有仿真对照（`cairn/rxband-noise.md`）。
+  （`tests/test_rxband.py`）。同一个环路有两份谱：`adpll_rxband` 的 `ldbc_hz` 是**连续时间输出**
+  （调谐字保持一个参考周期，接收机看到的），`ldbc_hz_sampled_model` 是**参考时刻上的记录**（TDC 看到的、
+  两个引擎返回的）——LTE-20 上两者在 45 MHz 差 3.6 dB、80 MHz 差 10.6 dB。两份都直接读 vendored 的
+  `analyze()`（`pn_breakdown` / `pn_sampled`）；`response` 引擎合成噪声用后者（`cairn/rxband-noise.md`）。
+  （**更正 2026-12-23**：原写"不是 vendored 环路分析的采样数据口径……45 MHz 差 1.6 dB、80 MHz 差 4.3 dB……
+  超过 fref/2 时 DCO 自身的噪声是输入规格，没有仿真对照"。那是旧 pin 的情形：vendored 预算只有一份、
+  两种读数都不是，保持是本仓补的。pllsim 59c3adf 起上游自己分开了两份，DCO 那一项也有了模型。）
   （**更正 2026-12-22**：原写"远端噪底超出可行记录长度的 Welch 分辨能力，以 `analysis/responses.py`
   的解析预算为主"。分辨能力不是限制，量过是几秒；预算也不在那个模块里。）
 - 信道编码刻意排除：TX 损伤链路上没有任何指标在比特映射之后测量。

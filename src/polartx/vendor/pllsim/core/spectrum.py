@@ -1,4 +1,4 @@
-# Vendored from pll_simulator@bc64cb2: src/pllsim/core/spectrum.py
+# Vendored from pll_simulator@59c3adf: src/pllsim/core/spectrum.py
 # Adapted-copy policy: see src/polartx/vendor/__init__.py
 """Phase-sequence spectrum estimation and spur extraction."""
 from __future__ import annotations
@@ -32,14 +32,34 @@ def periodogram_psd(phase_rad: np.ndarray, fs: float, detrend: str = "linear"):
     return f[1:], pxx[1:]
 
 
+#: How ``postprocess`` words the caveat on a line at half the record rate;
+#: ``attach_fine`` removes the note by this phrase once an oversampled record
+#: has re-read the line.
+HALF_RATE_PHRASE = "is half the reference-edge record rate"
+
+
+def at_half_rate(fo: float, fs: float, df: float) -> bool:
+    """Whether an offset is the record's own Nyquist frequency."""
+    return abs(fo - fs / 2.0) <= df / 2.0
+
+
 def find_spurs(f: np.ndarray, s_phi: np.ndarray, expected_offsets,
-               rbw_bins: int = 5, guard_bins: int = 20) -> dict[float, float]:
+               rbw_bins: int = 5, guard_bins: int = 20,
+               fs: float | None = None) -> dict[float, float]:
     """Spur levels [dBc] at expected offset frequencies.
 
     Integrates the PSD over a +/-rbw_bins cluster around each offset, subtracts
     the local noise floor (median PSD in the surrounding guard band times the
     cluster width), and converts the residual discrete power to dBc:
         spur_dbc = 10*log10(P_spur/2)   (per sideband, DSB phase convention)
+
+    ``fs`` is the record's sampling rate, and matters for one offset only: a
+    line at fs/2.  There the two sidebands are the same bin, so a sequence
+    A*(-1)^n carries A^2 where a tone of the same amplitude anywhere else
+    carries A^2/2, and the level is P_spur/4.  Without ``fs`` the line reads
+    3.01 dB high.  What that bin holds is still not the line alone: every odd
+    multiple of fs/2 folds into it, in phase with the sampling instants
+    (``postprocess`` says so on the result).
     """
     f = np.asarray(f, dtype=float)
     s = np.asarray(s_phi, dtype=float)
@@ -61,5 +81,6 @@ def find_spurs(f: np.ndarray, s_phi: np.ndarray, expected_offsets,
         if p_spur <= 0:
             out[float(fo)] = float("nan")   # below local noise floor
         else:
-            out[float(fo)] = float(10.0 * np.log10(p_spur / 2.0))
+            sidebands = 4.0 if fs is not None and at_half_rate(fo, fs, df) else 2.0
+            out[float(fo)] = float(10.0 * np.log10(p_spur / sidebands))
     return out

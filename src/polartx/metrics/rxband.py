@@ -16,7 +16,10 @@ domain is not the record but the grid: an engine stepping once per
 reference cycle says nothing direct about offsets beyond fref/2, and
 what its samples say below that is the ALIASED spectrum.
 
-Which is why ``adpll_rxband`` is a continuous-time budget and says so.
+Which is why ``adpll_rxband`` is a continuous-time budget and says so,
+and why it returns the reference-rate reading beside it.  Both come
+from the vendored ``analyze()``, which has told them apart since
+pll_simulator 59c3adf.
 """
 from __future__ import annotations
 
@@ -24,78 +27,62 @@ import numpy as np
 
 TWOPI = 2.0 * np.pi
 
-#: The oscillator's own phase noise in the vendored budget; every other
-#: term reaches the output through the tuning word.
-_OSC_TERM = "dco"
-#: Already carries one of the two sinc^2 factors of a held word (it is
-#: written as frequency noise over f^2).
-_HALF_HELD_TERM = "dco_quant"
-
 
 def adpll_rxband(pm, offsets_hz=(45e6, 80e6, 120e6)) -> dict:
     """Continuous-time L(f) [dBc/Hz] of an ADPLLTwoPoint phase path.
 
-    A receiver sees the continuous-time output.  The vendored budget
-    (``analyze()``) is a discrete-time model sampled at the reference,
-    and the two part company well below fref/2:
+    A receiver sees the continuous-time output, and that is what the
+    vendored ``analyze().pn_breakdown`` reports since pll_simulator
+    59c3adf (pll_simulator#94, raised from here): the loop reaches the
+    DCO through a tuning word it holds for a reference cycle, so
+    everything that comes through the word is its reference-rate
+    sequence times ``sinc^4(f/fref)``, and the oscillator's own noise
+    passes directly, less what the held correction takes back.  This
+    function used to apply that hold itself, on top of a budget that
+    had none; the two were written independently and agree within
+    0.04 dB from 1 to 200 MHz on the LTE-20 loop.  It now reads the
+    budget as it stands.
 
-    * Everything the loop does reaches the DCO through a tuning word
-      that is held for a reference cycle, so the phase it produces is
-      piecewise linear between reference instants and its spectrum is
-      the sampled one times ``sinc^4(f/fref)``.  The budget has none of
-      that for the reference and TDC terms and half of it for the DCO
-      quantization.  For LTE-20 (fref 122.88 MHz), where the DCO
-      quantization sets the far-out floor, that term is 2.0 dB lower at
-      45 MHz and 7.2 dB at 80 MHz; near fref the budget repeats the
-      in-band noise as an image (-137 dBc/Hz at 120 MHz) that a held
-      word does not have.
-    * The oscillator's own noise is not sampled at all.  Below fref/2
-      the budget's loop-shaped term stands; beyond it a loop acting once
-      per cycle corrects nothing, and the term is the free-running
-      Leeson curve (the budget dips it into the image instead).
+    The same loop has a second spectrum, the phase AT the reference
+    instants (``analyze().pn_sampled``): what the TDC sees and what a
+    record taken once per cycle holds.  It is periodic in fref, and it
+    is above the output toward fref/2 -- 3.6 dB at 45 MHz for LTE-20
+    (fref 122.88 MHz), where the DCO's quantization sets the floor.
 
-    Checked against the cycle-accurate engine, whose waveform is exactly
-    that held word (tests/test_rxband.py).  With the DCO's own noise set
-    aside -- the engine has it only at reference instants -- and the
-    waveform rebuilt in continuous time, it reads within 0.9 dB of this
-    function at 30-80 MHz, 6.9 dB under the vendored budget at 80 MHz
-    and 48 dB under its image at 120 MHz.  On a loop whose floor is TDC
-    quantization the sampled record reads the vendored budget (0.4 dB)
-    and the continuous one reads sinc^4 lower (0.4 dB): the budget is a
-    correct SAMPLED model of that path.  The oscillator's own noise
-    beyond fref/2 is a specification, not a result: no simulation here
-    validates it.
+    Checked against the cycle-accurate engine under LTE modulation
+    (tests/test_rxband.py): its record reads ``pn_sampled`` within
+    0.6 dB at 30-55 MHz, and its waveform rebuilt in continuous time --
+    the straight line between reference instants, which is exactly what
+    a held word produces -- reads this function within 0.5 dB.  On a
+    loop whose floor is TDC quantization the two readings are 4 dB
+    apart at 45 MHz and each is met within 0.4 dB.  The oscillator's
+    own noise beyond fref/2 is checked upstream against a loop stepped
+    inside the period, not here: the engine has it only at the
+    reference instants.
 
     Returned per offset: ``ldbc_hz`` (continuous time, the number to
-    use), ``ldbc_hz_sampled_model`` (the vendored budget as it stands),
-    ``breakdown`` (continuous time, per source) and ``beyond_fnyq``.
+    use), ``ldbc_hz_sampled_model`` (the reference-rate record; beyond
+    fref/2 it is the record's alias of ``f - fref``, not a level a
+    receiver sees), ``breakdown`` (continuous time, per source) and
+    ``beyond_fnyq``.
 
     This is the budget of a LOCKED, MODULATED loop: the DCO quantization
-    is taken as white, which modulation makes it (parked on a carrier
-    the engine reads 1.3-1.7 dB less).  Within a few loop bandwidths a
-    modulated loop also carries the TDC's period-normalization error
-    (``ADPLLTwoPoint`` docstring), which grows as (df/f)^2 and is not in
-    any budget: +8 dB at 1 MHz for LTE-20, gone by 30 MHz.
+    is taken as white, which modulation makes it.  Parked on a carrier
+    the tuning word moves much less than an LSB per cycle, the dither's
+    error is correlated from one cycle to the next, and the engine reads
+    1.5-2.9 dB UNDER both readings at 30-55 MHz (and 1.5 dB over at
+    10 MHz).  Within a few loop bandwidths a modulated loop also carries
+    the TDC's period-normalization error (``ADPLLTwoPoint`` docstring),
+    which grows as (df/f)^2 and is not in any budget: +8 dB at 1 MHz
+    for LTE-20, gone by 30 MHz.
     """
-    c = pm.pll.cfg
-    fref = c.fref
+    fref = pm.pll.cfg.fref
     offs = np.asarray(list(offsets_hz), dtype=float)
     ana = pm.pll.analyze(offs)            # at the offsets, not interpolated
-    hold = np.sinc(offs / fref) ** 2      # one sinc^2; a held phase has two
-    free = c.osc.leeson(_OSC_TERM).psd(offs)
+    if ana.pn_sampled is None:
+        raise ValueError("the vendored analyze() returned no reference-rate "
+                         "reading (pn_sampled); this budget needs both")
     beyond = offs > fref / 2
-    terms = {}
-    for name, s in ana.pn_breakdown.items():
-        if name == "total":
-            continue
-        s = np.asarray(s, dtype=float)
-        if name == _OSC_TERM:
-            terms[name] = np.where(beyond, free, s)
-        elif name == _HALF_HELD_TERM:
-            terms[name] = s * hold
-        else:
-            terms[name] = s * hold * hold
-    total = np.sum(list(terms.values()), axis=0)
 
     def db(s):
         return float(10.0 * np.log10(max(float(s), 1e-40) / 2.0))
@@ -103,9 +90,10 @@ def adpll_rxband(pm, offsets_hz=(45e6, 80e6, 120e6)) -> dict:
     out = {}
     for i, off in enumerate(offsets_hz):
         out[off] = {
-            "ldbc_hz": db(total[i]),
-            "ldbc_hz_sampled_model": db(ana.pn_breakdown["total"][i]),
-            "breakdown": {k: db(v[i]) for k, v in terms.items()},
+            "ldbc_hz": db(ana.pn_breakdown["total"][i]),
+            "ldbc_hz_sampled_model": db(ana.pn_sampled["total"][i]),
+            "breakdown": {k: db(v[i]) for k, v in ana.pn_breakdown.items()
+                          if k != "total"},
             "beyond_fnyq": bool(beyond[i]),
         }
     return out

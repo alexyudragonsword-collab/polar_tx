@@ -56,16 +56,16 @@ print(f"\ntwo-point cal: injected eps = 3%, estimated {100 * est['eps_hat']:.2f}
 
 # ------------------------------------------------ RX-band noise stack
 # Continuous time, which is what a receiver sees: the tuning word is held
-# for a reference cycle, and the sampled-data model the loop analysis
-# uses does not carry that hold (tests/test_rxband.py checks both
+# for a reference cycle, so the output falls under what a record taken at
+# the reference instants holds (tests/test_rxband.py checks both readings
 # against the cycle-accurate engine).
 print("\nRX-band phase-noise budget (ADPLL path, analytic, continuous time):")
 for off, v in adpll_rxband(lte20_adpll().tx.phasemod,
                            offsets_hz=(30e6, 45e6, 60e6, 80e6, 120e6)).items():
-    note = ("  (beyond fref/2: its oscillator term is a specification)"
+    note = ("  (beyond fref/2: the record only repeats)"
             if v["beyond_fnyq"] else "")
     print(f"  {off / 1e6:5.0f} MHz: {v['ldbc_hz']:7.1f} dBc/Hz   "
-          f"[sampled model {v['ldbc_hz_sampled_model']:7.1f}]{note}")
+          f"[at the reference instants {v['ldbc_hz_sampled_model']:7.1f}]{note}")
 
 # ------------------------------------------------------------- plots
 fig, ax = plt.subplots(1, 3, figsize=(15, 4.6))

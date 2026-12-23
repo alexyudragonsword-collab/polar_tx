@@ -1,4 +1,4 @@
-# Vendored from pll_simulator@bc64cb2: src/pllsim/blocks/tdc.py
+# Vendored from pll_simulator@59c3adf: src/pllsim/blocks/tdc.py
 # Adapted-copy policy: see src/polartx/vendor/__init__.py
 """Time-to-digital converter models: flash TDC and bang-bang PD.
 
