@@ -1,11 +1,11 @@
 ---
 type: project_topic
 status: active
-summary: "RX 频段（远端）相位噪声预算的时域交叉验证：代价是几秒不是'极长记录'；真正的限制是引擎的采样率。ADPLL 的 vendored 线性预算是采样数据模型，缺调谐字保持这一项——LTE-20 上 45 MHz 差 1.6 dB、80 MHz 差 4.3 dB、120 MHz 处有一个 17 dB 的假镜像。adpll_rxband 改为连续时间口径。"
+summary: "RX 频段（远端）相位噪声预算的时域交叉验证：代价是几秒不是'极长记录'；真正的限制是引擎的采样率。同一个 ADPLL 有两份谱——连续时间输出与参考时刻上的记录；2026-12-23 起两份都由 vendored pllsim（59c3adf）给出，本仓补的保持因子已拿掉，response 引擎的噪声读记录那一份。"
 tags: [polartx, 相位噪声, RX频段, ADPLL, 采样数据, 保持]
 contains: [decision, lesson, pitfall, experience]
 created: "2026-12-22"
-updated: "2026-12-22"
+updated: "2026-12-23（pllsim 59c3adf：上游分开了两份读数；dco_quant 的白假设在载波上不成立）"
 related: [adpll-event-engine.md, wideband-grid.md]
 authoring_mode: ai_generated
 ---
@@ -36,6 +36,10 @@ B3 写的是："−160 dBc/Hz @ 80 MHz 这类指标超出可行记录长度的 W
 
 ## 三种口径（pitfall）
 
+> **2026-12-23**：下表第 2 行（"vendored 预算"）是旧 pin bc64cb2 的情形。59c3adf 起 vendored 的
+> `DcoQuantPhase` 就是第 1 行的序列，`analyze().pn_breakdown` 是第 3 行，`pn_sampled` 是第 1 行；
+> 第 2 行那个"两种读数都不是"的中间态不存在了。表里的实测数字不受影响（引擎没变）。
+
 LTE-20 的远端噪底由 DCO 量化决定。同一个量化噪声，三种说法：
 
 | 口径 | 形状 | 45 MHz | 80 MHz |
@@ -57,6 +61,10 @@ DCO 细 30 倍，远端由 TDC 量化主导，采样记录读预算（0.4 dB 内
 噪声在 fref 旁（122.6 MHz）"压"到 −168.7）。保持的调谐字没有这个镜像：引擎连续时间波形在 120 MHz 读 −185，比它低 48 dB。
 
 ## 决定：`adpll_rxband` 报连续时间口径（decision）
+
+> **2026-12-23**：决定不变（`ldbc_hz` 是连续时间输出），实现变了：下面"polartx 侧包一层"的三条规则已拿掉，
+> `adpll_rxband` 直接读 vendored 的 `pn_breakdown`；`ldbc_hz_sampled_model` 从"vendored 原样"改为
+> `pn_sampled`（参考时刻上的记录）。见本文末「上游修了」。下表"采样模型（旧）"一行是旧 pin 的数。
 
 接收机看到的是连续时间输出。polartx 侧包一层，不动 vendor：
 
@@ -85,6 +93,9 @@ LTE-20 的数字因此变了（ex06 打印）：
 1. **口径**：上面的采样 vs 连续时间。采样记录平坦，预算带 sinc²，45 / 60 MHz 处正好差 2.0 / 3.9 dB。
 2. **载波上量化器是停着的**：纯载波时 DCO 量化不够白，引擎读得比预算低 1.3–1.7 dB；调制把它搅白，才到
    预算假设的 L0。所以预算是"锁定且带调制"的预算。
+   （**更正 2026-12-23**：1.3–1.7 dB 是对着旧预算量的，旧预算多带的那个 sinc² 碰巧像这个环路上的谱形，
+   所以看起来贴合。对着新的两份读数，30 / 45 / 55 MHz 处载波上低 1.5 / 2.0 / 2.2 dB（记录）、
+   1.7 / 2.4 / 2.9 dB（连续时间），10 MHz 处反而高 1.5 dB；上游量到相邻相关系数 0.49。ROADMAP B3。）
 3. **TDC 按标称周期归一化的误差**（`cairn/adpll-event-engine.md`）：与 (Δf/f)² 成正比（调制幅度减半，降 6 dB），
    被环路低通，只在几个环路带宽内：LTE-20 在 1 MHz 处 +8 dB，20 MHz 处约 −143.6 dBc/Hz，30 MHz 以外看不见。
    它不在任何预算里。
@@ -92,7 +103,68 @@ LTE-20 的数字因此变了（ex06 打印）：
 "噪声开 − 噪声关"两次运行相减**不能**用来分离随机项：环里有量化器，两次运行的量化序列不同，差值把量化噪声
 算了两遍（读数比预算高 3–6 dB）。
 
-## 留给上游的（open）
+## 上游修了：pllsim 59c3adf，两份读数（2026-12-23，decision / pitfall）
+
+pll_simulator#94 由上游 PR #104 关闭，并来提了 re-pin（polar_tx#38）。vendored pllsim 整棵子树
+bc64cb2 → 59c3adf（上游 14 个提交，10 个动到被拷文件，13 个文件有改动）。
+
+**上游的模型**：`analyze()` 现在有两份——
+
+- `pn_breakdown` / `jitter_fs`：连续时间输出。经调谐字到达输出的项 = 参考速率序列 × sinc⁴(f/fref)；DCO 自身
+  直接通过 `|1 − hold·H|²`，再加采样折叠后被环路送回来的镜像（`HeldOscillatorImages`）。
+- `pn_sampled`：参考时刻上的相位，以 fref 为周期，到 fref/2 有意义。DCO 项含折叠进来的随机游走
+  （fref/4 处比 Leeson 线高 0.9 dB，0.45 fref 处 3.1 dB），`dco_quant` 是序列本身。
+
+**和本仓原来补的那一层对比**（LTE-20，1–200 MHz 共 12 个点，旧 pin 上的 `adpll_rxband` 对新 `pn_breakdown`）：
+总和相差 ≤ 0.04 dB，分项只有 `dco` 差到 0.1 dB（本仓在 fref/2 处从环内曲线硬切到自由振荡，上游连续过渡，
+另有镜像项）。两份独立写的模型对上了，所以 PR #35 的数不用改：30 / 45 / 60 / 80 / 120 MHz 仍是
+−142.3 / −144.7 / −147.5 / −151.6 / −154.3（45 MHz 动了 0.02 dB，四舍五入跨了一格）。
+
+**本仓改的两处**：
+
+1. `adpll_rxband` 不再自己乘保持：`ldbc_hz` ← `pn_breakdown`，`ldbc_hz_sampled_model` ← `pn_sampled`。
+   不改直接换 pin 会把保持乘两遍：45 / 80 MHz 处总和各低 1.5 dB（`tests/test_rxband.py` 三条变红）。
+   超过 fref/2，`ldbc_hz_sampled_model` 是记录的混叠（80 MHz 读的就是 fref − 80 MHz 的值），不是接收机
+   看到的电平；`beyond_fnyq` 标着。
+2. **`response` 引擎的噪声改读 `pn_sampled`**（pitfall）。它返回的是更新时刻上的序列，和 event 引擎一样，
+   所以该用记录那一份。不改的话它拿到的是输出读数，45 MHz 处少 3.5 dB、55 MHz 处少 5.4 dB。
+   旧 pin 上它读的是那份"两种都不是"的预算，比记录低 0.9 dB（fref/4）到 2.9 dB（0.45 fref）——
+   这是一直存在、这次才看见的偏差。`diagnostics["pn_jitter_fs"]` 跟着改成这份记录的抖动
+   （LTE-20 192.85 fs；`analyze().jitter_fs` 是输出的，186.92 fs）。
+
+**实测**（`tests/test_rxband.py`，LTE-20，噪声全开）：
+
+| 引擎 − 模型（dB） | 30 MHz | 45 MHz | 55 MHz |
+|---|---|---|---|
+| event，带 LTE 调制：记录 − `pn_sampled` | +0.7 | +0.2 | +0.3 |
+| event，带 LTE 调制：连续时间波形 − `pn_breakdown` | +0.5 | −0.2 | −0.4 |
+| event，只有载波：记录 − `pn_sampled` | −1.5 | −2.0 | −2.2 |
+| response，载波：记录 − `pn_sampled` | −0.1 | −0.1 | 0.0 |
+| response − event（带调制） | −0.7 | −0.2 | −0.2 |
+
+TDC 量化主导的环路（20 ps TDC、DCO 细 30 倍）：记录对 `pn_sampled`、连续时间对 `pn_breakdown` 都在
+0.1–0.4 dB，两份读数在 45 MHz 相差 4.0 dB。
+
+**什么变了、什么没变**（对 main b174c44 逐数组比过）：
+
+- 逐位不变：event 引擎（开 / 关噪声）、vendored `simulate()`、response 引擎关噪声、全部宽带 DTC 链。
+- 变了：`analyze()` 的预算（LTE-20 `jitter_fs` 189.13 → 186.92，BLE / EDR 1774.59 → 1774.21）；
+  response 引擎开噪声的输出。后者在指标上的大小：LTE-20 相位误差 2.340 → 2.385 mrad rms，ex06 的
+  ACLR1 / ACLR2 −63.3 / −64.5 → −63.2 / −64.0 dBc，EVM 不变（−53.3）；BLE 相位误差 26.07 → 26.09 mrad，
+  ex01 的 Δf2 最小值 166.2 → 163.6 kHz（LE-1M）、399.8 → 398.3 kHz（LE-2M）；ex13 / ex14 各动 0.2 / 1 kHz。
+  其余 15 个示例的打印逐字相同。
+- 指纹 172 项里 50 项变，全在 ADPLL 预设上。其中只有 `analyze`（12 项）与 response 开噪声的链路是数值变化；
+  其余是结果对象里多了上游的一条说明文字（"记录是参考时刻上的相位"），波形逐位相同。
+
+**剩下的限度**：`dco_quant` 的"白"假设，见上面「调制下的读数」第 2 条的更正与 ROADMAP B3。上游还留着
+两条不影响本仓的：杂散表仍是记录口径；bang-bang 线性化偏低 13–14 %（本仓预设全是 TDC 模式）。
+
+**改坏检查**：13 种（本仓侧 7 种：两份读数对调、多乘一次保持、response 读输出、噪声高 3 dB 等；
+vendored 侧 6 种：保持少一次方、输出不乘保持、记录的 DCO 用 Leeson 线、`dco_quant` 少 sinc² 等），
+12 种变红。不变红的一种是拿掉 `HeldOscillatorImages`：这个环路带宽相对 fref 很窄，那一项只有 0.1 dB，
+本仓的测试量不出来，它由上游对细分环路的测试守着。
+
+## 当时留给上游的（已解决，留作经过）
 
 vendored 的 pllsim 线性模型里，`DcoQuantPhase` 带一个 sinc²，TDC / 参考路径一个都不带，没有一项带完整的保持。
 在 fref/2 以内与**采样**的时域引擎比，TDC 路径是自洽的，`dco_quant` 在靠近 fref/2 处差到 3.9 dB。
@@ -108,7 +180,7 @@ stock 预置重跑了一遍，不依赖 polar_tx，结论同样成立，而且�
   原样相比 45 MHz 低 3.8 dB、90 MHz 低 38 dB。
 - 采样记录在 30 / 45 MHz 比 `analyze()` 高 0.9 / 2.4 dB，全部来自 `dco_quant`（采样口径下它是平坦的）。
 
-本仓的 LTE-20 不受 jitter 那一条影响：polartx 不用 vendored 的 `jitter_fs`，`adpll_rxband` 已是连续时间口径。
+本仓的 LTE-20 不受 jitter 那一条影响（**更正 2026-12-23**：`response` 引擎的 `pn_jitter_fs` 诊断量读的就是它；本仓各环路的积分带都止于 fref/2，所以镜像确实没进来，这半句结论不变）：polartx 不用 vendored 的 `jitter_fs`，`adpll_rxband` 已是连续时间口径。
 
 **re-vendor 时要做的**（pitfall）：上游如果把保持因子加进 `analyze()`，`adpll_rxband` 里那一层就会重复乘。
 `tests/test_rxband.py` 会红（它拿引擎的连续时间波形对 `ldbc_hz`），到时把 polartx 侧的因子拿掉，而不是放宽容差。

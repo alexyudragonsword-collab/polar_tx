@@ -2,9 +2,12 @@
 
 polartx is self-contained: the phase-path engine comes from
 ``alexyudragonsword-collab/pll_simulator`` (package ``pllsim``, every file
-at commit bc64cb2 since 2026-12-11 -- the dial audit's fixes, analyze()
-reading tdc.gain_error, merged three-way into polartx's extended
-``arch/adpll.py``; 3d8611f from 2026-11-18, 5564c64 from 2026-11-12,
+at commit 59c3adf since 2026-12-23 -- analyze() reports the continuous-time
+output and gives the reference-rate record beside it as ``pn_sampled``
+(pll_simulator#94, raised from here), merged three-way into polartx's
+extended ``arch/adpll.py`` with no conflict; bc64cb2 from 2026-12-11, the
+dial audit's fixes and analyze() reading tdc.gain_error; 3d8611f from
+2026-11-18, 5564c64 from 2026-11-12,
 and before that ``arch/adpll.py`` and ``arch/frac.py`` were held at
 d7be4712 until the dp_cal hook moved into the kernel) and
 the waveform/metrics/PA infrastructure from

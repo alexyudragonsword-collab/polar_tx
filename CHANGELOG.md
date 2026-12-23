@@ -10,6 +10,31 @@ release 分组。
 
 ## 未发布 / Unreleased
 
+### vendored pllsim 重新 pin 到 59c3adf：ADPLL 的预算分成输出与记录两份（polar_tx#38，2026-12-23）
+
+- **为什么**：本仓提给上游的 pll_simulator#94（`analyze()` 缺调谐字的保持、fref 处有带内噪声的镜像）修了，
+  上游来请 re-pin。这次不是逐位不变的一次：`analyze().pn_breakdown` 变成连续时间输出，本仓在
+  `adpll_rxband` 里补的保持因子不拿掉就乘两遍（45 / 80 MHz 各低 1.5 dB）。
+- **机械部分**：整棵子树 bc64cb2 → 59c3adf（上游 14 个提交）。21 个原样文件直接换；带本仓扩展的
+  `arch/adpll.py` 三方合并 0 冲突；`arch/frac.py` 只动头注释；没有新增 vendored 模块。
+- **`adpll_rxband` 直接读上游的两份读数**：`ldbc_hz` ← `pn_breakdown`（连续时间输出），
+  `ldbc_hz_sampled_model` ← `pn_sampled`（参考时刻上的记录）。本仓原来补的那一层和上游的新模型是独立写的，
+  LTE-20 上 1–200 MHz 相差 ≤ 0.04 dB，所以 `ldbc_hz` 的数没动（45 MHz −144.6 → −144.7 是 0.02 dB 跨了一格）。
+  `ldbc_hz_sampled_model` 的含义变了：30 / 45 / 60 MHz 从 −141.6 / −143.0 / −144.6 变成 −140.8 / −141.1 / −141.2。
+- **`response` 引擎的噪声改读记录那一份**。它返回的是更新时刻上的序列，和 event 引擎一样。旧 pin 上它读的
+  预算两种读数都不是，比记录低 0.9 dB（fref/4）到 2.9 dB（0.45 fref）；直接沿用新的 `pn_breakdown` 则会
+  少 3.5–5.4 dB。改后它的记录对 `pn_sampled` 在 0.4 dB 以内，与 event 引擎带调制时相差 0.2–0.7 dB。
+  `diagnostics["pn_jitter_fs"]` 改为这份记录的抖动（LTE-20 192.85 fs）。
+- **数字动了多少**（对 main 逐数组比过）：event 引擎、vendored `simulate()`、关噪声的 response、全部宽带链
+  逐位不变。response 开噪声：LTE-20 ex06 的 ACLR1 / ACLR2 −63.3 / −64.5 → −63.2 / −64.0 dBc（EVM −53.3 不变），
+  BLE ex01 的 Δf2 最小值 166.2 → 163.6 kHz（LE-1M）、399.8 → 398.3 kHz（LE-2M），ex13 / ex14 各动
+  0.2 / 1 kHz；其余 15 个示例的打印逐字相同。`analyze().jitter_fs`：LTE-20 189.13 → 186.92 fs，
+  BLE / EDR 1774.59 → 1774.21 fs。
+- **一条限度，上游量出来、本仓复现**：预算把 DCO 抖动的量化误差当白噪声。带调制时成立（30–55 MHz 两份读数
+  都在 0.7 dB 内）；只发载波时引擎比预算低 1.5–2.9 dB。ROADMAP B3 改写成这一条，原来的两件已收掉。
+- **测试**：`tests/test_rxband.py` 6 → 9 条（两份读数各自对引擎、载波与调制的差别、response 引擎读的是
+  记录）。13 种改坏里 12 种变红；不变红的是拿掉上游的 DCO 镜像项，它在这个环路上只有 0.1 dB。
+
 ### skew 与公共延迟分开估计：`cal.estimate_skew_joint`（ROADMAP B9，2026-12-22）
 
 - **为什么**：`estimate_env_skew` 量的是包络相对命令的延迟。DPA 之后的任何延迟（观测通路、群延迟）同时延迟

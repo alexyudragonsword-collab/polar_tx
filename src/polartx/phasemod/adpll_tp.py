@@ -10,9 +10,13 @@ Two engines, cross-checked by tests:
 
 - mode="response" (default, full-frame fast): filters the commanded phase
   by the exact z-domain composite H_tp(f) = h + g_eff (1 - h) built from
-  the vendored ADPLL loop model, then adds output phase noise synthesized
-  from the analyze() budget.  Linearized: no TDC wrapping or dither x
-  modulation coupling.
+  the vendored ADPLL loop model, then adds phase noise synthesized from
+  the analyze() budget -- its reference-rate reading (``pn_sampled``),
+  since what this engine returns is a record at the update instants, as
+  the event engine's is, and not the continuous-time output between
+  them (``pn_breakdown``, which is what a receiver sees:
+  ``metrics.rxband.adpll_rxband``).  Linearized: no TDC wrapping or
+  dither x modulation coupling.
 - mode="event" (validation/noise truth): resamples the frequency
   trajectory onto the fref grid and runs the vendored cycle-accurate
   ADPLL.simulate(mod_freq=...) engine: ~0.3 Mcycles/s interpreted, ~1.5
@@ -30,6 +34,7 @@ from scipy.signal import resample_poly
 
 from ..vendor.pllsim.arch.adpll import ADPLL
 from ..vendor.pllsim.core.colored import synth_from_psd
+from ..vendor.pllsim.core.jitter import rms_jitter_fs
 from ..vendor.pllsim.core.tdcspurs import code_span
 from .base import PhaseModResult, PhaseModulator
 
@@ -162,13 +167,30 @@ class ADPLLTwoPoint(PhaseModulator):
         h = gol.feedback().h
         return h + self._g_eff * (1.0 - h)
 
-    def _noise_psd_interp(self):
+    def _record_psd(self):
+        """(f, S_phi) of the phase at the reference instants.
+
+        The vendored budget has two readings since pll_simulator 59c3adf.
+        ``pn_breakdown`` is the continuous-time output, and a record
+        drawn from it would be short of what a record holds: the DCO's
+        random walk folds into the samples and the tuning word's hold
+        has not acted on them, 0.9 dB at fref/4 and 2.9 dB at 0.45 fref
+        on every preset here.  Until that pin there was one reading,
+        which was neither (pll_simulator#94), and this engine drew from
+        it."""
         ana = self.analyze()
-        lf = np.log10(ana.f)
-        ls = np.log10(np.maximum(ana.pn_breakdown["total"], 1e-30))
+        if ana.pn_sampled is None:
+            raise ValueError("the vendored analyze() returned no "
+                             "reference-rate reading (pn_sampled)")
+        return ana.f, ana.pn_sampled["total"]
+
+    def _noise_psd_interp(self):
+        f_ana, s_rec = self._record_psd()
+        lf = np.log10(f_ana)
+        ls = np.log10(np.maximum(s_rec, 1e-30))
 
         def psd(f):
-            return 10.0 ** np.interp(np.log10(np.maximum(f, ana.f[0])), lf, ls)
+            return 10.0 ** np.interp(np.log10(np.maximum(f, f_ana[0])), lf, ls)
 
         return psd
 
@@ -207,7 +229,12 @@ class ADPLLTwoPoint(PhaseModulator):
             rng = np.random.default_rng(seed)
             pn = synth_from_psd(self._noise_psd_interp(), fs_bb, n, rng)
             out = out + pn
-            diag["pn_jitter_fs"] = self.analyze().jitter_fs
+            # of the record this engine returned, over the budget's band;
+            # analyze().jitter_fs is the continuous-time output's
+            f_ana, s_rec = self._record_psd()
+            cfg = self.pll.cfg
+            diag["pn_jitter_fs"] = rms_jitter_fs(f_ana, s_rec, cfg.fout,
+                                                 *cfg.int_band)
         return PhaseModResult(phase_out=out, diagnostics=diag)
 
     def _mod_event(self, phase_cmd, fs_bb, noise, seed):

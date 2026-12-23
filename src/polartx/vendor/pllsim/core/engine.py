@@ -1,4 +1,4 @@
-# Vendored from pll_simulator@bc64cb2: src/pllsim/core/engine.py
+# Vendored from pll_simulator@59c3adf: src/pllsim/core/engine.py
 # Adapted-copy policy: see src/polartx/vendor/__init__.py
 """Reference-edge-driven simulation engine.
 
@@ -39,8 +39,12 @@ def detect_lock(t: np.ndarray, ferr: np.ndarray, tol_hz: float, hold: int = 200)
 def postprocess(sim: SimResult, settle_frac: float = 0.25,
                 int_band: tuple[float, float] = (1e3, 100e6),
                 spur_offsets=None, flicker_corner_hz: float = 0.0,
-                mod_freq=None) -> SimResult:
+                mod_freq=None,
+                ref_rise: tuple[float, float] | None = None) -> SimResult:
     """Attach PSD, jitter and spur estimates from the settled portion.
+
+    ``ref_rise`` is the reference's (slope [dB/dec], corner [Hz]); a slope
+    steeper than flicker gates the note about the low end of the band.
 
     ``flicker_corner_hz`` is the highest 1/f corner the run was configured
     with (0 = no flicker anywhere); it gates the synthesis-floor note.
@@ -121,6 +125,23 @@ def postprocess(sim: SimResult, settle_frac: float = 0.25,
                     "is not trustworthy, so neither is the integral over "
                     f"{f1:.3g}..{floor:.3g} Hz — raise the band's lower edge "
                     "or read the figure as approximate there")
+        if (ref_rise is not None and ref_rise[0] > 10.0
+                and f1 > int_band[0] and ref_rise[1] > int_band[0]):
+            # the low-end twin of the note below.  With a flicker reference
+            # the stretch a short record cannot resolve carries next to
+            # nothing and saying so on every run would be noise; with a
+            # crystal's 20-30 dB/dec it is where the reference is largest
+            # (sspll_19p2m_4p8g at 30 dB/dec: analyze() 247.9 fs from 1 kHz,
+            # a 100k-cycle run 182.2 fs from 2 kHz, a 1M-cycle run 244.7)
+            need = int(np.ceil(sim.phase_err_out.size * f1 / int_band[0] / 1e3) * 1e3)
+            sim.notes.append(
+                f"jitter integrated from {f1:.3g} Hz, the lowest offset this "
+                f"record resolves, not from the {int_band[0]:.3g} Hz the "
+                f"linear model integrates from — and the reference rises "
+                f"{ref_rise[0]:g} dB/dec below {ref_rise[1]:.3g} Hz, so the "
+                "stretch left out is where it is largest: this figure reads "
+                f"low against analyze(); about {need} cycles reach the band's "
+                "lower edge")
         if jitter_band_clipped(int_band[1], sim.fs):
             # the largest silent apples-to-oranges these results carried:
             # analyze() integrates the full band, this number stops at what a
@@ -132,7 +153,23 @@ def postprocess(sim: SimResult, settle_frac: float = 0.25,
                 f"{int_band[1] / 1e6:.3g} MHz band the linear model "
                 "integrates — compare the two only over the common band")
         if spur_offsets is not None:
-            from .spectrum import find_spurs
+            from .spectrum import HALF_RATE_PHRASE, at_half_rate, find_spurs
             f_p, s_p = periodogram_psd(ph, sim.fs)
-            sim.spurs_fft = find_spurs(f_p, s_p, spur_offsets)
+            sim.spurs_fft = find_spurs(f_p, s_p, spur_offsets, fs=sim.fs)
+            df = f_p[1] - f_p[0]
+            for fo in spur_offsets:
+                if at_half_rate(fo, sim.fs, df) and np.isfinite(
+                        sim.spurs_fft.get(float(fo), np.nan)):
+                    # the reference spur's cousin: that one aliases to DC and
+                    # vanishes, this one lands on the last bin and looks
+                    # measured.  Three CPPLL presets with a doubler duty error
+                    # read 1.1 and 0.8 dB above the oversampled record and
+                    # 21 dB below it.
+                    sim.notes.append(
+                        f"the line at {fo / 1e6:.6g} MHz {HALF_RATE_PHRASE}"
+                        ": every odd multiple of it "
+                        "folds into that one bin, so the level reported is "
+                        "their in-phase sum at the sampling instants, not the "
+                        "line itself -- pass fine_oversample>1 where the "
+                        "engine takes it to resolve it")
     return sim

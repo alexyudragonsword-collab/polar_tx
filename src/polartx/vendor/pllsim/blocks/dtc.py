@@ -1,4 +1,4 @@
-# Vendored from pll_simulator@bc64cb2: src/pllsim/blocks/dtc.py
+# Vendored from pll_simulator@59c3adf: src/pllsim/blocks/dtc.py
 # Adapted-copy policy: see src/polartx/vendor/__init__.py
 """Digital-to-time converter with gain error, INL and jitter.
 
@@ -28,7 +28,10 @@ class DTCConfig:
     inl_poly: tuple = ()           # polynomial in normalized code x∈[0,1] -> seconds
     inl_sin: tuple = ()            # (amp_s, cycles, phase_rad): amp*sin(2π*cycles*x+φ)
     jitter_rms_s: float = 0.0
-    gain_error_residual: float = 0.01   # residual gain error assumed in analyze()
+    # gain error the DTC keeps when no gain LMS adapts (frac.dtc_cal absent,
+    # or its mu and mu_final 0); taken as removed otherwise, in analyze()
+    # and simulate() alike -- arch.base.dtc_gain_error
+    gain_error_residual: float = 0.01
 
     def __post_init__(self):
         if not self.t_res > 0:

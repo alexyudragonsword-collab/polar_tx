@@ -1,4 +1,4 @@
-# Vendored from pll_simulator@bc64cb2: src/pllsim/core/colored.py
+# Vendored from pll_simulator@59c3adf: src/pllsim/core/colored.py
 # Adapted-copy policy: see src/polartx/vendor/__init__.py
 """Time-domain colored-noise synthesis matched to target PSDs.
 

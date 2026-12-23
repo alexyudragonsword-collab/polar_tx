@@ -1,4 +1,4 @@
-# Vendored from pll_simulator@bc64cb2: src/pllsim/core/boundaries.py
+# Vendored from pll_simulator@59c3adf: src/pllsim/core/boundaries.py
 # Adapted-copy policy: see src/polartx/vendor/__init__.py
 """Where the two domains stop being comparable: the predicates, in one place.
 
@@ -62,7 +62,7 @@ SETTLE_FRAC = 0.25
 #: integration.  See ``tdc_modulation_repeats``.
 #:
 #: The threshold flags where the white-quantization assumption is
-#: unsupported, not a guaranteed error.  The stock adpll_100m_10g moved to
+#: unsupported, not a guaranteed error.  The stock adpll_100m_10p05g moved to
 #: integer-N sits at 0.20 bin and measures +0.3 dB (1.6M cycles, every
 #: decade 1 kHz-1 MHz within 0.6 dB), while the same loop with a 4x coarser
 #: TDC, 0.05 bin, reads +11 to +20 dB.  Dither alone does not predict the
@@ -186,7 +186,7 @@ def tuning_swing_exceeded(v_needed: float, v_min, v_max) -> bool:
 
 #: analyze() treats a TDC gain error to first order: a sawtooth spur family
 #: through the detector's slope and a wrap-noise term at unit gain.  Checked
-#: against simulate() between the spur lines (adpll_100m_10g, three noise
+#: against simulate() between the spur lines (adpll_100m_10p05g, three noise
 #: budgets, both signs, 1M cycles): within 0.7 dB up to |ge| = 0.1 (one point
 #: 1.1), 3-5 dB off at 0.2 where the wraps of the now-large deterministic
 #: sawtooth stop being rare events.

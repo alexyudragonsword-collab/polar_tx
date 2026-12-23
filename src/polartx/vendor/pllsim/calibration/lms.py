@@ -1,4 +1,4 @@
-# Vendored from pll_simulator@bc64cb2: src/pllsim/calibration/lms.py
+# Vendored from pll_simulator@59c3adf: src/pllsim/calibration/lms.py
 # Adapted-copy policy: see src/polartx/vendor/__init__.py
 """LMS-family calibrators.
 

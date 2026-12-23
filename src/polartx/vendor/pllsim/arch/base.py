@@ -1,4 +1,4 @@
-# Vendored from pll_simulator@bc64cb2: src/pllsim/arch/base.py
+# Vendored from pll_simulator@59c3adf: src/pllsim/arch/base.py
 # Adapted-copy policy: see src/polartx/vendor/__init__.py
 """Common architecture contract."""
 from __future__ import annotations
@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 
 from ..core.jitter import ldbc_from_sphi
+from ..core.noise import FlickerFloorPhase
 from ..core.results import AnalysisResult, SimResult
 
 
@@ -157,9 +158,13 @@ def attach_fine(sim: SimResult, fine: np.ndarray, m_os: int, fref: float,
 
     ``jitter_fs`` is replaced, because the oversampled record is the honest one:
     it contains the intra-period ripple that the reference-rate record drops.
+    Honest about the control voltage, that is.  The oscillator's *own* noise
+    is drawn once per reference period and laid on a straight line between
+    edges, so that share of the fine spectrum is short by sinc^2(f/fref) --
+    0.9 dB at fref/4, 1-5 % of that share's jitter (finding FINEINTERP).
     """
     from ..core.jitter import rms_jitter_fs
-    from ..core.spectrum import find_spurs, periodogram_psd, phase_psd
+    from ..core.spectrum import HALF_RATE_PHRASE, find_spurs, periodogram_psd, phase_psd
     fs_fine = m_os * fref
     n0 = fine.size // 4
     f_p, s_p = periodogram_psd(fine[n0:], fs_fine)
@@ -179,12 +184,76 @@ def attach_fine(sim: SimResult, fine: np.ndarray, m_os: int, fref: float,
     want = [fref, 2.0 * fref] + list(offsets or [])
     sim.spurs_fft.update(find_spurs(f_p, s_p, [o for o in want
                                                if 0 < o < 0.45 * fs_fine]))
+    # fref/2 is an ordinary bin of this record (fs_fine >= 2*fref), so the
+    # caveat postprocess put on the reference-rate reading no longer applies
+    sim.notes = [n for n in sim.notes if HALF_RATE_PHRASE not in n]
     sim.jitter_fs = rms_jitter_fs(f_p, s_p, sim.f0,
                                   max(int_band[0], f_p[0]),
                                   min(int_band[1], 0.45 * fs_fine))
     sim.notes.append(f"jitter integrated on the {m_os}x oversampled phase "
                      "(includes intra-period ripple)")
     return sim
+
+
+def gain_lms_adapts(frac) -> bool:
+    """Whether a background LMS is correcting the DTC's gain.
+
+    ``frac.dtc_cal`` present with a step size: mu = 0 (and no gear shift to a
+    non-zero one) is a calibrator that never moves, which is the way a form
+    switches it off -- the sub-config itself cannot be removed from one.
+    """
+    cal = getattr(frac, "dtc_cal", None)
+    if cal is None:
+        return False
+    return bool(cal.mu) or bool(getattr(cal, "mu_final", None))
+
+
+def dtc_gain_error(frac) -> tuple[float, list[str]]:
+    """The gain error the DTC cancellation is left with, and what to say.
+
+    One rule for analyze() and simulate(), read from the configuration alone:
+    ``frac.dtc.gain_error_residual`` is the DTC's gain error when nothing
+    corrects it.  With a gain LMS adapting, both domains take it as removed
+    -- analyze() budgets none, simulate() starts the DTC at the converged
+    state, as it starts the loop in lock -- and without one both keep it.
+
+    Before, analyze() assumed the residual whatever the calibration did and
+    simulate() ran an exact DTC with the LMS on, so the two described
+    different circuits: sspll_frac_19p2m_4p806g read 287.9 fs against
+    137.4 fs, 242 fs of the first from a 1 % residual the second never had
+    (worst comparison band 6.84 dB, 1.29 dB once the model agrees with the
+    run about the LMS).
+    """
+    eps = float(frac.dtc.gain_error_residual)
+    if gain_lms_adapts(frac):
+        # no figure in this one: the field is inert here, and a note that
+        # quoted it would be the only thing a change to it moved
+        return 0.0, ([] if eps == 0.0 else [
+            "DTC gain error taken as removed by the gain LMS (frac.dtc_cal): "
+            "frac.dtc.gain_error_residual is what the DTC keeps only when no "
+            "LMS adapts (mu and mu_final 0, or no dtc_cal)"])
+    return eps, ([] if eps == 0.0 else [
+        f"DTC gain error {eps * 100:g}% (frac.dtc.gain_error_residual) "
+        "uncorrected: no gain LMS adapts, so the DSM residue it leaves and "
+        "its fractional spurs are in this result"])
+
+
+def dtc_start_gain_error(frac, given: float | None,
+                         drift=None) -> tuple[float, list[str]]:
+    """The DTC gain error simulate() starts a run with.
+
+    ``given`` is the caller's ``dtc_gain_init_error``: an explicit value is a
+    calibration experiment and wins.  Left at None the run starts where
+    :func:`dtc_gain_error` says the loop sits -- 0 under an adapting LMS, the
+    configured error without one -- and says so in the second case.  A drift
+    trajectory replaces the error every cycle, so it starts from 0.
+    """
+    if given is not None:
+        return float(given), []
+    if frac is None or getattr(frac, "dtc", None) is None or drift is not None:
+        return 0.0, []
+    eps, notes = dtc_gain_error(frac)
+    return eps, (notes if eps != 0.0 else [])
 
 
 def dtc_t_target_of(pll) -> Callable[[float], float]:
@@ -233,7 +302,7 @@ def word_range_notes(osc_cfg, word_needed: float, what: str = "fout") -> list[st
     DCO word of thousands of LSB is not a varactor voltage.  Without this
     the linear model of the two word-tuned engines was evaluated at an
     operating point the loop cannot reach, and said nothing (dial audit,
-    RAIL: adpll_100m_10g needs word 2515; with v_max = 2489.85 analyze()
+    RAIL: adpll_100m_10p05g needs word 2515; with v_max = 2489.85 analyze()
     read 118 fs and no note while simulate() never locked).
     """
     from ..core.boundaries import tuning_law_railed
@@ -247,24 +316,81 @@ def word_range_notes(osc_cfg, word_needed: float, what: str = "fout") -> list[st
             "loop cannot occupy, and a run reads never-locked"]
 
 
-def free_error_notes(f_free_error: float, lock_range_hz: float) -> list[str]:
-    """ILCM/MDLL: a free-running error past the realignment bound.
+def free_error_notes(e_free: float, lock_range_hz: float,
+                     tracker: str | None = None) -> list[str]:
+    """ILCM/MDLL: what the loop does with its oscillator's free-running error.
 
-    Their analytic spur is the sawtooth ripple of a LOCKED loop.  Past the
-    bound the injection cannot hold lock, the formula keeps growing, and
-    analyze() used to return it without a word: +3.2 dBc for the ILCM at
-    five times its lock range (dial audit, FREERR).  The figure is left as
-    computed; this says it does not describe the point.
+    ``e_free`` is the whole of it, ``osc.f0 - fout + f_free_error``, and
+    ``tracker`` names the loop that removes it (None: nothing does).  Both
+    engines have always read ``osc.f0`` this way; analyze() read only its
+    own argument, so an oscillator 3 % off -- the corner f0 axis -- left the
+    report identical while the time domain either re-acquired through the
+    tracking loop or, without one, lost lock (dial audit, CORNERF0).
+
+    Tracked, the error is gone from the locked loop and the note says where
+    it went.  Untracked, it is the reference spur; past the realignment
+    bound that spur is the sawtooth formula of a LOCKED loop, which keeps
+    growing (+3.2 dBc for the ILCM at five times its lock range) and no
+    longer describes the point (dial audit, FREERR).
     """
     from ..core.boundaries import free_error_out_of_lock
-    if not free_error_out_of_lock(f_free_error, lock_range_hz):
+    if e_free == 0.0:
         return []
-    return [f"f_free_error = {f_free_error / 1e6:+.4g} MHz is outside the "
-            f"+/-{lock_range_hz / 1e6:.4g} MHz realignment bound: the loop "
-            "cannot hold lock there, so the spur above (the ripple of a "
-            "locked loop) and the noise budget do not describe this point "
-            "-- simulate() shows what happens, including whether a frequency "
-            "tracking loop pulls it back"]
+    what = (f"free-running error {e_free / 1e6:+.4g} MHz "
+            "(osc.f0 - fout + f_free_error)")
+    bound = f"+/-{lock_range_hz / 1e6:.4g} MHz realignment bound"
+    past = free_error_out_of_lock(e_free, lock_range_hz)
+    if tracker is not None:
+        note = (f"{what} is taken out by the {tracker}: the figures describe "
+                "the loop once it has")
+        if past:
+            note += (f"; at {abs(e_free) / lock_range_hz:.1f}x the {bound} the "
+                     "loop is out of lock until then -- simulate() shows the "
+                     "acquisition")
+        return [note]
+    if past:
+        return [f"{what} is outside the {bound}: the loop cannot hold lock "
+                "there, so the spur above (the ripple of a locked loop) and "
+                "the noise budget do not describe this point -- and nothing "
+                "in this configuration tracks the error out"]
+    return [f"{what} is not tracked out by anything in this configuration: "
+            "it stays, and is the reference spur above"]
+
+
+def operating_kvco(osc_cfg, fout: float) -> tuple[float, float, list[str]]:
+    """Where the loop parks, the tuning gain there, and what to say about it.
+
+    The loop gain of a voltage-tuned PLL is set by the slope of the tuning law
+    at the voltage the loop holds, not by ``OscConfig.gain`` (the slope at
+    v = 0).  With nl1/nl2 = 0 the two are the same number, bit for bit.  One
+    helper for the three analog architectures: the CPPLL linearised here from
+    the start while the SSPLL and SPLL used the nominal gain, so a tuning-law
+    nonlinearity moved one linear model and not the other two.
+    """
+    v_op = osc_cfg.v_for(fout)
+    kvco = osc_cfg.kvco_at(v_op)
+    notes: list[str] = []
+    band = (osc_cfg.n_bands - 1) // 2 if osc_cfg.n_bands > 1 else 0
+    f_there = (osc_cfg.band_center_hz(band)
+               + osc_cfg.gain * v_op * (1.0 + osc_cfg.nl1 * v_op
+                                        + osc_cfg.nl2 * v_op * v_op))
+    if abs(f_there - fout) > 1e-9 * abs(fout):
+        # v_for found no real root and fell back to the linear estimate
+        notes.append(
+            f"the tuning law never reaches fout: with nl1={osc_cfg.nl1:g}, "
+            f"nl2={osc_cfg.nl2:g} it turns over before {fout / 1e9:.6g} GHz "
+            f"({(fout - f_there) / 1e6:+.3g} MHz short at the linear estimate "
+            f"v={v_op:.3f} V) -- no control voltage locks this loop, the "
+            "linear model below is evaluated at a point that does not exist, "
+            "and a run reads never-locked")
+    if kvco != osc_cfg.gain:
+        notes.append(f"Kvco at v_op={v_op:.3f} V: {kvco / 1e6:.1f} MHz/V "
+                     f"(nominal {osc_cfg.gain / 1e6:.1f})")
+        if kvco < 0.2 * osc_cfg.gain:
+            notes.append("WARNING: Kvco collapsed >5x at this operating "
+                         "point — target near the edge of the tuning "
+                         "range; loop gain and stability unreliable")
+    return v_op, kvco, notes
 
 
 def tuning_notes(osc_cfg, v_needed: float, what: str = "fout") -> list[str]:
@@ -327,6 +453,31 @@ def tuning_sim_notes(sim: SimResult, osc_cfg) -> SimResult:
                          f"+/-{TUNING_SWING_V:g} V no single varactor band "
                          "spans -- a real oscillator would have railed")
     return sim
+
+
+def reference_source(c) -> FlickerFloorPhase:
+    """The reference's phase noise at the reference frequency, from
+    ``ref_pn_dbchz`` (floor), ``ref_pn_fc`` (corner) and ``ref_pn_slope``
+    (rise below the corner, dB/dec).
+
+    One description for both domains and all six architectures: analyze()
+    puts it through the loop's transfer, simulate() synthesizes edge jitter
+    from the same PSD.  Twelve call sites built this source by hand before
+    the slope existed, which is twelve places for a third parameter to be
+    forgotten in.
+    """
+    slope = float(getattr(c, "ref_pn_slope", 10.0))
+    if not slope > 0.0:
+        raise ValueError(
+            f"ref_pn_slope must be positive (dB/dec of rise below ref_pn_fc; "
+            f"10 is flicker, 20-30 a crystal oscillator), got {slope:g}")
+    return FlickerFloorPhase.from_spot("ref", c.ref_pn_dbchz, c.ref_pn_fc, slope)
+
+
+def reference_rise(c) -> tuple[float, float]:
+    """(slope [dB/dec], corner [Hz]) of the reference, for postprocess."""
+    return (float(getattr(c, "ref_pn_slope", 10.0)),
+            float(getattr(c, "ref_pn_fc", 0.0) or 0.0))
 
 
 def flicker_corner_hz(c) -> float:
@@ -411,7 +562,11 @@ def cal_kernel_args(cal) -> tuple[bool, int, np.ndarray, float, float, float, fl
     from ..calibration.lms import CAL_STATE
     if cal is None:
         return (False, 0, np.zeros(CAL_STATE), 0.0, float("nan"), -1.0, 0.0, False)
-    return (True, int(cal.kind), cal.state(), *cal.params())
+    # named, not *cal.params(): the argument is untyped, and a starred Any
+    # makes the whole tuple variadic to a checker (mypy 2.5 rejects it)
+    mu, mu_final, gear_shift_n, ema, center_err = cal.params()
+    return (True, int(cal.kind), cal.state(), mu, mu_final, gear_shift_n, ema,
+            center_err)
 
 
 def lut_kernel_args(lut_cal, n_cycles: int) -> tuple[bool, np.ndarray, np.ndarray,
@@ -436,7 +591,8 @@ def fll_kernel_args(fll) -> tuple[bool, np.ndarray, float, float, int, float, fl
     hyst) of an FLL state machine."""
     if fll is None:
         return (False, np.zeros(5), 0.0, 1.0, 1, 0.0, 1.0, 0.0, 1)
-    return (True, fll.st, *fll.params())
+    n_target, fref, window, f_engage, f_release, i_fll, hyst = fll.params()
+    return (True, fll.st, n_target, fref, window, f_engage, f_release, i_fll, hyst)
 
 
 def lockdet_kernel_args(det) -> tuple[bool, np.ndarray, float, int, int]:

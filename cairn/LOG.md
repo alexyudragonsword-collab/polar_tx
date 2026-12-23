@@ -2,6 +2,19 @@
 
 本文件按倒序记录实质性进展——最新的一条在这行下面。每条保持简短，只写摘要和指针；结论沉淀进 `cairn/<topic>.md`。
 
+## 2026-12-23 · vendored pllsim re-pin 到 59c3adf（polar_tx#38）：ADPLL 预算分成输出与记录两份
+
+- 上游修了本仓提的 pll_simulator#94 并来请 re-pin。先在 scratch 预演再动仓库：三方合并 0 冲突，event 引擎与
+  vendored `simulate()` 逐位不变。
+- `adpll_rxband` 拿掉本仓补的保持因子，直接读上游的 `pn_breakdown` / `pn_sampled`；两份独立写的预算在
+  LTE-20 上相差 ≤ 0.04 dB，`ldbc_hz` 的数没动。
+- **这次才看见的**：`response` 引擎合成噪声用的是预算，而它返回的是参考时刻上的记录——改读 `pn_sampled`。
+  旧 pin 上一直低 0.9–2.9 dB（靠近 fref/2）。ex06 ACLR2 −64.5 → −64.0 dBc，其余示例变化 ≤ 0.5 dB / 3 kHz。
+- **更正**：估算时我说"不改直接换 pin，80 MHz 约低 7 dB"，那是 `dco_quant` 单项；总和是 1.5 dB（上游量的）。
+- 上游在本仓环路上量出 `dco_quant` 的白假设在载波上不成立（低 1.5–2.9 dB），本仓 event 引擎复现到 0.2 dB 内；
+  ROADMAP B3 改写成这一条。
+- 见 `cairn/rxband-noise.md`「上游修了」、CHANGELOG；测试 6 → 9 条，改坏 13 种 12 红。
+
 ## 2026-12-22 · skew 与公共延迟分开估计（B9）：`cal.estimate_skew_joint`
 
 - 先探后做：联合估计（公共延迟 + skew 对静态拟合残差求最小）在探针里纯延迟准到 0.01 ps，用户选了方案 A（只加估计器，不接界面）。

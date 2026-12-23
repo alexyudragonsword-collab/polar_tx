@@ -113,6 +113,11 @@ fmcw_radar 要用 pll_simulator#80 的扣除式 TDC dither（60 GHz 档 12.2 ps 
   BLE 预设 2 LSB：相位误差 5.23 → 5.55 mrad（不扣除的话 dither 本身就有 89 mrad）；5 % 失配下在线 `dp_cal`
   照样收敛（1.05 → 1.0016）。2 LSB 起那条新提示消失，与上游说法一致。把扣除那一行去掉，测试变红（已试）。
 
+## 再往后的 pin：59c3adf（2026-12-23，polar_tx#38）
+
+`analyze()` 分成连续时间输出与参考时刻记录两份读数；`response` 引擎合成噪声改读后者。两个引擎的时域
+输出里只有 `response` 开噪声的变了，`event` 逐位不变。全部记录在 `cairn/rxband-noise.md`。
+
 ## TDC 增益误差进了 analyze()（2026-12-11，polar_tx#28，decision / pitfall）
 
 pll_simulator 把每个配置字段拨一格做了审计（#83），修了两批（#84、#85，#86 更正 #85 的谐波截断），
