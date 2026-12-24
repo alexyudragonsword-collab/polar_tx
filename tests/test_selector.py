@@ -159,6 +159,26 @@ def test_ranking_rule_efficiency_decides_once_the_target_is_met():
     assert hard.best.arch == "rfdac_cartesian"
     assert "wifi_rfdac" in hard.suggest_preset()
     assert "Cartesian RF-DAC" in hard.recommendation
+    # the same requirement under an NR label: the preset named is the one
+    # whose clock is on the FFT grid, and it runs on its own NR burst (the
+    # WiFi-plan preset refuses that burst, tests/test_grid.py)
+    nr = select(Requirement("5G NR n78", 100e6, "ofdm", evm_db_max=-40,
+                            fout=3.5e9, dtc_bits=6))
+    assert nr.best.arch == "rfdac_cartesian"
+    assert nr.suggest_preset().startswith("nr_rfdac(bw=1e+08")
+    import polartx
+    p = eval(nr.suggest_preset(), {"__builtins__": {}}, vars(polartx))
+    r = p.tx.run(p.make_waveform(n_symbols=1, seed=0), noise=False, seed=0)
+    assert r.fs == 4096 * 30e3 * 4
+    # and outphasing, wherever it is the one left standing: the name
+    # follows the plan in the same way
+    from dataclasses import replace
+    only = replace(nr, candidates=[c for c in nr.candidates
+                                   if c.arch == "outphasing"])
+    assert only.suggest_preset() == "nr_outphasing(bw=1e+08)"
+    wifi_only = replace(hard, candidates=[c for c in hard.candidates
+                                          if c.arch == "outphasing"])
+    assert wifi_only.suggest_preset().startswith("wifi_outphasing(")
 
 
 def test_efficiency_gate_excludes_with_a_reason():

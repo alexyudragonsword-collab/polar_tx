@@ -31,8 +31,8 @@ from .presets import (CartesianTxPreset, FIRTxPreset, OutphasingTxPreset,
                       bench_wifi7_mlo_fir_borokhovich26,
                       bench_wifi7_polar_degani24, bench_wifi11n_polar,
                       ble_1m_adpll, ble_2m_adpll, ble_adpll, bt_edr_adpll,
-                      lte20_adpll, nr_dtc, wifi_dtc, wifi_outphasing,
-                      wifi_rfdac)
+                      lte20_adpll, nr_dtc, nr_outphasing, nr_rfdac,
+                      wifi_dtc, wifi_outphasing, wifi_rfdac)
 from .waveforms import (Waveform, edr_dpsk, gfsk_ble, ofdm_waveform,
                         wifi_waveform)
 from .waveforms.ofdm import lte_waveform, nr_waveform
@@ -53,8 +53,10 @@ __all__ = [
     "FIRTxPreset", "FIRDualTapTX", "delay_for_notch", "notch_offsets",
     "OutphasingTxPreset", "OutphasingTX", "OutphasingResult",
     "OutphasingCombiner", "outphasing_decompose", "wifi_outphasing",
+    "nr_outphasing",
     "CartesianTxPreset", "CartesianTX", "CartesianResult",
     "RFDAC", "RFDACConfig", "iq_image_rejection_db", "wifi_rfdac",
+    "nr_rfdac",
     "Requirement", "SelectorReport", "select",
     "Waveform", "edr_dpsk", "gfsk_ble", "lte_waveform", "nr_waveform",
     "ofdm_waveform", "wifi_waveform",

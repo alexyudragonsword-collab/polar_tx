@@ -12,7 +12,8 @@ from polartx.chain import advance
 from polartx.grid import (CONVERGED_HOLD, NOT_EVIDENCE, grid_disclaimer,
                           grid_verdict)
 from polartx.metrics.aclr_ext import aclr_multi
-from polartx.presets import nr_dtc, wifi_dtc, wifi_outphasing, wifi_rfdac
+from polartx.presets import (nr_dtc, nr_outphasing, nr_rfdac, wifi_dtc,
+                             wifi_outphasing, wifi_rfdac)
 from polartx.vendor.padpd.metrics import evm_of_signal, psd
 
 #: ex22's tolerances (array_tx's for ACLR and EVM), not tuned here
@@ -94,8 +95,8 @@ def test_the_hold_puts_its_image_where_the_sinc_says():
     assert _wifi80().fs_bb / 2 < f_clk      # the os-4 grid ends below it
 
 
-def _readings(p, noise):
-    r = _run(p, noise)
+def _readings(p, noise, n_symbols=4):
+    r = _run(p, noise, n_symbols=n_symbols)
     bw = r.wf.bw
     a = aclr_multi(r.y, r.fs, bw, offsets=(1,), nfft=1024 * int(r.fs / bw))
     ref = r.wf.require_ofdm_ref()
@@ -247,6 +248,108 @@ def test_the_other_topologies_read_the_same_way_at_os4(make):
     assert v["aclr1"]["d_base"] > TOL["aclr1"]
     assert v["aclr1"]["base_ok"] is False and v["aclr1"]["ref_ok"] is True
     assert v["evm_tone"]["base_ok"] is True and v["evm_tone"]["ref_ok"] is True
+
+
+# ---- the same two topologies on the NR plan (array_tx E2, polar_tx#22)
+NR_PAIRS = [(nr_outphasing, wifi_outphasing), (nr_rfdac, wifi_rfdac)]
+
+
+def _chain_cfg(p):
+    """The ChainConfig that carries the clock: the wrapped polar chain's
+    for outphasing, the Cartesian chain's own for the RF-DAC."""
+    return (p.tx.tx if hasattr(p.tx, "tx") else p.tx).cfg
+
+
+@pytest.mark.parametrize("wifi", [wifi_outphasing, wifi_rfdac])
+def test_a_wifi_preset_refuses_an_nr_burst_and_says_where_to_go(wifi):
+    """The WiFi plan clocks at bw x 4; an NR burst is on the FFT grid,
+    1.2288 times that at every (bw, scs) of the table -- no whole hold.
+    The refusal names the presets whose clock is on the FFT grid."""
+    from polartx.waveforms.ofdm import NR_NUMEROLOGY, nr_waveform
+    for (bw, scs), (fft, _) in NR_NUMEROLOGY.items():
+        assert fft * scs / bw == pytest.approx(1.2288)
+    wf = nr_waveform(100e6, 30e3, 256, n_symbols=1, oversampling=4, seed=1)
+    with pytest.raises(ValueError, match=r"1\.2288.*nr_outphasing"):
+        wifi(bw=100e6, qam=256).tx.run(wf, noise=False, seed=0)
+
+
+@pytest.mark.parametrize("nr", [nr_outphasing, nr_rfdac])
+def test_the_nr_presets_clock_at_4x_the_fft_rate_on_any_grid(nr):
+    """Every (bw, scs) of the table runs at the defaults, with the clock
+    at fft x scs x 4 -- the grid itself at os 4 -- and a finer grid leaves
+    the clock where it was and holds two samples per update."""
+    from polartx.waveforms.ofdm import NR_NUMEROLOGY
+    for (bw, scs), (fft, _) in sorted(NR_NUMEROLOGY.items()):
+        p = nr(bw=bw, scs=scs)
+        wf = p.make_waveform(n_symbols=1, seed=1)
+        assert _chain_cfg(p).f_clock == fft * scs * 4 == p.fs_bb == wf.fs
+        r = p.tx.run(wf, noise=False, seed=0)
+        assert r.grid_hold == 1 and np.all(np.isfinite(r.y))
+        assert 0.5 < np.sqrt(np.mean(np.abs(r.y) ** 2)) < 1.5
+        p8 = nr(bw=bw, scs=scs, oversampling=8)
+        assert _chain_cfg(p8).f_clock == fft * scs * 4 and p8.fs_bb == 2 * p.fs_bb
+    r8 = _run(nr(oversampling=8), False, n_symbols=1)
+    assert r8.grid_hold == 2
+
+
+@pytest.mark.parametrize("nr,wifi", NR_PAIRS)
+@pytest.mark.parametrize("bw", [100e6, 400e6])
+@pytest.mark.parametrize("noise", [False, True])
+def test_the_nr_presets_at_the_default_grid_are_the_tied_wifi_chain(nr, wifi, bw, noise):
+    """Nothing but the clock's plan differs from the WiFi preset: at os 4,
+    on the same NR burst, the NR preset is bit for bit the WiFi one with
+    its clock tied to the grid (how array_tx ran these two on NR bursts),
+    in FR1 and with the FR2 LO."""
+    p = nr(bw=bw)
+    pm = p.polar_tx.phasemod.cfg
+    q = wifi(bw=bw, qam=p.make_waveform(n_symbols=1).ofdm_ref.config.qam_order,
+             fout=pm.fout, lo_pn=pm.lo_pn, update_oversampling=None)
+    wf = p.make_waveform(n_symbols=2, seed=1)
+    a = p.tx.run(wf, noise=noise, seed=3)
+    b = q.tx.run(wf, noise=noise, seed=3)
+    assert np.array_equal(a.y, b.y)
+    assert _chain_cfg(q).f_clock is None and _chain_cfg(p).f_clock == wf.fs
+
+
+@pytest.mark.parametrize("nr", [nr_outphasing, nr_rfdac])
+def test_the_nr_presets_on_a_finer_grid_are_the_held_output(nr):
+    """Noise off, the 16x grid on the 4x clock is the os-4 output held four
+    samples per update, and the digital side is the os-4 one exactly --
+    the WiFi presets' contract, on the FFT grid."""
+    r4 = _run(nr(), False)
+    r16 = _run(nr(oversampling=16), False)
+    assert r16.grid_hold == 4 and r16.fs == 4 * r4.fs
+    ref = advance(np.repeat(r4.y, 4), 1.5)
+    assert np.max(np.abs(r16.y - ref)) < 1e-12 * np.max(np.abs(ref))
+    if nr is nr_outphasing:
+        assert np.array_equal(r16.theta, r4.theta)
+    else:
+        assert np.array_equal(r16.i_code, r4.i_code)
+        assert np.array_equal(r16.q_code, r4.q_code)
+
+
+@pytest.mark.parametrize("nr,wifi", NR_PAIRS)
+def test_the_nr_presets_converge_and_a_tied_clock_is_a_faster_chip(nr, wifi):
+    """Noise on.  With the clock held at 4x, ACLR1 is pessimistic at os 4
+    beyond the tolerance and converged at os 16, per-tone EVM converged at
+    os 4 -- ex22's finding.  With the clock tied to the grid there is
+    nothing to converge to: at os 16 it is a DAC four times faster, and
+    its ACLR1 is better by decibels, not by the tolerance (measured 6.8 dB
+    outphasing, 2.9 dB RF-DAC).
+
+    Eight symbols, as ex22 reads NR: the per-tone equaliser is estimated
+    from the burst, and on a four-symbol NR burst its os-4 reading is off
+    the os-16 one by up to 0.17 dB depending on the burst (five seeds:
+    -0.17 ... +0.06; eight symbols: within 0.03) -- ROADMAP B10."""
+    s = {k: _readings(nr(oversampling=k), noise=True, n_symbols=8)
+         for k in (4, 16, 32)}
+    v = grid_verdict(s, TOL)
+    assert v["aclr1"]["d_base"] > TOL["aclr1"]
+    assert v["aclr1"]["base_ok"] is False and v["aclr1"]["ref_ok"] is True
+    assert v["evm_tone"]["base_ok"] is True and v["evm_tone"]["ref_ok"] is True
+    tied = _readings(nr(oversampling=16, update_oversampling=None),
+                     noise=True, n_symbols=8)
+    assert s[16]["aclr1"] - tied["aclr1"] > 1.5, (s[16], tied)
 
 
 def test_the_report_says_whether_the_grid_converged():
