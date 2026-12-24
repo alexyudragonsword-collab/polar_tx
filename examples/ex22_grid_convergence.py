@@ -49,7 +49,8 @@ from polartx.metrics.aclr_ext import aclr_multi
 from polartx.metrics.masks import default_mask_spec
 from polartx.metrics.sem import check_sem
 from polartx.presets import (bench_wifi6_polar_benbassat20,
-                             bench_wifi7_polar_degani24, nr_dtc, wifi_dtc,
+                             bench_wifi7_polar_degani24, nr_dtc,
+                             nr_outphasing, nr_rfdac, wifi_dtc,
                              wifi_outphasing, wifi_rfdac)
 from polartx.vendor.padpd.metrics import evm_of_signal, psd
 
@@ -88,6 +89,11 @@ OTHER = {    # one wideband point each, conclusions only
         lambda **kw: wifi_outphasing(bw=320e6, qam=1024, **kw), 320e6),
     "RF-DAC WiFi 320 MHz 1024-QAM": (
         lambda **kw: wifi_rfdac(bw=320e6, qam=1024, **kw), 320e6),
+    # the same two on the NR plan, clock on the FFT grid (array_tx E2)
+    "outphasing NR FR2 400 MHz 64-QAM": (
+        lambda **kw: nr_outphasing(bw=400e6, **kw), 400e6),
+    "RF-DAC NR FR2 400 MHz 64-QAM": (
+        lambda **kw: nr_rfdac(bw=400e6, **kw), 400e6),
 }
 
 
@@ -265,7 +271,8 @@ if __name__ == "__main__":
                "cases": {}}
     results["hand_held_check"] = {}
     for name, make in (("polar", CASES["WiFi 320 MHz 1024-QAM"][0]),
-                       *((n.split()[0], m) for n, (m, _) in OTHER.items())):
+                       *((" ".join(n.split()[:2]), m)
+                         for n, (m, _) in OTHER.items())):
         err = check_against_hand_held(make)
         print(f"view P vs the hand-held os-4 run (noise off), {name}: {err:.1e}")
         results["hand_held_check"][name] = err

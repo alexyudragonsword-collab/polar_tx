@@ -2,6 +2,17 @@
 
 本文件按倒序记录实质性进展——最新的一条在这行下面。每条保持简短，只写摘要和指针；结论沉淀进 `cairn/<topic>.md`。
 
+## 2026-12-24 · NR 上的 outphasing / RF-DAC：`nr_outphasing` / `nr_rfdac`（array_tx E2）
+
+- 先给方案与估算（scratch 里用组合把方案原型跑了一遍），用户选 A、界面不加。
+- 根因：WiFi 预设的时钟在 WiFi 计划上（BW × 4），NR 突发在 FFT 网格上，比值在 NR 表 6 种组合上都是 1.2288。
+  B8 给这两个预设定 4× 时钟时只验了 WiFi 突发。
+- 两个新预设建在 `nr_dtc` 上；WiFi 版不变（指纹 172 / 172）。os 4 与"WiFi 预设 + 时钟随网格"逐位相同，
+  时钟钉住后 os 16 收敛（FR2 400 MHz：对 os 32 ACLR1 ≤ 0.03 dB）。时钟随网格在 os 16 上 ACLR1 好 3–7 dB——那是更快的芯片。
+- **写测试时撞到的**：按 4 符号读，per-tone EVM 在 os 4 与 os 16 之间差 0.13–0.17 dB，超出 0.1 的容差；`nr_dtc` 一样。
+  换成 ex22 的 8 符号后在 0.03 以内。"per-tone EVM 在 os 4 已收敛"原来只对够长的突发成立 → ROADMAP B10，机理未核实。
+- 见 `cairn/wideband-grid.md`「NR 上的 outphasing / RF-DAC」、CHANGELOG；测试 411 → 419 条，改坏 15 种 15 红。
+
 ## 2026-12-23 · re-pin 合并之后：回报上游，通知两个下游（在它们的副本上量过）
 
 - PR #39 合并在 `bc18640`；按 polar_tx#38 的要求回了新提交与 pin（pllsim 23 个文件全在 `59c3adf`）。

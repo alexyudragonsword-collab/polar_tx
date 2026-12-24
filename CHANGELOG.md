@@ -10,6 +10,26 @@ release 分组。
 
 ## 未发布 / Unreleased
 
+### NR 上的 outphasing / RF-DAC：`nr_outphasing` / `nr_rfdac`，时钟在 FFT 网格上（array_tx E2，2026-12-24）
+
+- **为什么**：`wifi_outphasing` / `wifi_rfdac` 的更新时钟按 WiFi 计划定（BW × 4），NR 突发在 FFT 网格上
+  （FFT × SCS × 4）。两者之比在 NR 表的 6 种（带宽、SCS）上都是 1.2288，不是整数保持，链拒绝运行——
+  array_tx 在 NR 上用这两个预设，自 80a5594 起只能靠 `update_oversampling=None` 绕过（polar_tx#22 里它的回复）。
+  极坐标链没有这个问题，因为 `nr_dtc` 把时钟设在 FFT 网格上；另外两个拓扑只是没有对应的 NR 预设。
+- **做了什么**：两个新预设建在 `nr_dtc` 上，关键字原样转给它；WiFi 版与 NR 版共用同一个"由极坐标预设包出
+  outphasing / RF-DAC 链"的内部函数，WiFi 版行为不变（指纹 172 / 172 逐位相同）。`chain.clock_hold` 的报错
+  写明网格、时钟与出路；选型器在 NR 需求下给出 `nr_*` 而不是会报错的 `wifi_*`。界面没有加条目。
+- **量到的**：
+  - os 4：与"WiFi 预设 + 时钟随网格"在同一 NR 突发上逐位相同（FR1 100 MHz、FR2 400 MHz，噪声开关）。
+    array_tx 换过去，os 4 的数不动。
+  - 时钟钉在 4×、只细化网格：os 16 对 os 32，ACLR1 ≤ 0.03 dB、ACLR2 ≤ 0.11 dB、per-tone EVM 不动（ex22，FR2 400 MHz）。
+    os 4 偏保守 ACLR1 0.4–0.7 dB、ACLR2 1.7–2.4 dB，与 WiFi 上的结论同类。
+  - 时钟随网格没有可收敛的东西：FR2 400 MHz 开噪声 os 16，outphasing ACLR1 −47.2 对钉住时钟的 −42.5 dBc，
+    RF-DAC −50.9 对 −47.5；FR1 100 MHz 上差 6.8 / 2.9 dB。array_tx 在 os > 4 上跟不跟 4× 时钟，动的是这些数。
+- **顺带发现**（ROADMAP B10）：per-tone EVM"os 4 已收敛"的结论只在 8 符号以上的突发上成立；4 符号的 NR 突发
+  上 os 4 与 os 16 差到 0.17 dB，随突发变。`nr_dtc` 也一样，不是新预设带来的。
+- 测试 411 → 419 条；改坏 15 种 15 红（`cairn/wideband-grid.md`）。
+
 ### vendored pllsim 重新 pin 到 59c3adf：ADPLL 的预算分成输出与记录两份（polar_tx#38，2026-12-23）
 
 - **为什么**：本仓提给上游的 pll_simulator#94（`analyze()` 缺调谐字的保持、fref 处有带内噪声的镜像）修了，

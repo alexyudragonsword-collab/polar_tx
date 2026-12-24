@@ -532,8 +532,19 @@ def wifi_outphasing(bw: float = 160e6, qam: int = 1024, *,
     combiner sums the held branches there (cairn/wideband-grid.md).
     Until 2026-12 the clock followed the grid on this preset;
     ``update_oversampling=None`` is that.
+
+    The clock is on the WiFi plan (bw x ``update_oversampling``).  An NR
+    burst is on the FFT grid (fft x scs x oversampling), 1.2288 times
+    that, which is no whole hold and the chain refuses it: for NR use
+    ``nr_outphasing``, whose clock is on the FFT grid.
     """
-    base = wifi_dtc(bw=bw, qam=qam, **kw)
+    return _outphasing_on(wifi_dtc(bw=bw, qam=qam, **kw), combiner)
+
+
+def _outphasing_on(base: TxPreset,
+                   combiner: OutphasingCombiner | None) -> OutphasingTxPreset:
+    """The outphasing chain on a polar preset's plan: its phase modulator,
+    DPA, CFR and update clock, its burst."""
     if combiner is None:
         combiner = OutphasingCombiner(mode="chireix")
     return OutphasingTxPreset(outphasing_tx=OutphasingTX(base.tx, combiner),
@@ -585,9 +596,16 @@ def wifi_rfdac(bw: float = 160e6, qam: int = 1024, *, n_bits: int = 12,
     update clock (``update_oversampling``, 4x by default), as in
     ``wifi_outphasing``: on a finer grid the codes are held between
     updates.  ``update_oversampling=None`` ties it to the grid, the
-    behaviour until 2026-12.
+    behaviour until 2026-12.  That clock is on the WiFi plan; for an NR
+    burst use ``nr_rfdac`` (see ``wifi_outphasing``).
     """
-    base = wifi_dtc(bw=bw, qam=qam, **kw)
+    return _rfdac_on(wifi_dtc(bw=bw, qam=qam, **kw), n_bits, rfdac)
+
+
+def _rfdac_on(base: TxPreset, n_bits: int,
+              rfdac: RFDACConfig | None) -> CartesianTxPreset:
+    """The digital I/Q chain on a polar preset's plan: its CFR target,
+    update clock, RF frequency and LO, its burst."""
     c = base.tx.cfg
     if rfdac is None:
         # the plan's RF frequency lives on the DTC config; the protocol type
@@ -684,3 +702,37 @@ def nr_dtc(bw: float = 100e6, *, scs: float | None = None,
 
     fs_bb = fft_rate * oversampling
     return TxPreset(tx=p.tx, fs_bb=fs_bb, make_waveform=make_waveform)
+
+
+def nr_outphasing(bw: float = 100e6, *,
+                  combiner: OutphasingCombiner | None = None,
+                  **kw) -> OutphasingTxPreset:
+    """5G NR outphasing TX on the ``nr_dtc`` plan: ``wifi_outphasing``
+    with the update clock on the FFT grid.
+
+    Every keyword ``nr_dtc`` accepts is forwarded unchanged (scs, qam,
+    fout, LO, n_bits, jitter, CFR target, DPA, ...); ``combiner`` is
+    ``wifi_outphasing``'s.  ``oversampling`` / ``update_oversampling`` are
+    in units of the FFT rate (fft x scs), as in ``nr_dtc``: the clock is
+    4x that by default (FR1 100 MHz: 491.52 MHz; FR2 400 MHz: 1.966 GHz),
+    which is the grid at the default ``oversampling=4``.  There the chain
+    is, bit for bit, ``wifi_outphasing(..., update_oversampling=None)`` on
+    the same burst; on a finer grid the clock stays and the branches are
+    held (cairn/wideband-grid.md).  4x is this library's convention for
+    the wideband chains, not a statement about a particular chip.
+    """
+    return _outphasing_on(nr_dtc(bw=bw, **kw), combiner)
+
+
+def nr_rfdac(bw: float = 100e6, *, n_bits: int = 12,
+             rfdac: RFDACConfig | None = None, **kw) -> CartesianTxPreset:
+    """5G NR digital I/Q (RF-DAC) TX on the ``nr_dtc`` plan: ``wifi_rfdac``
+    with the DAC clock on the FFT grid.
+
+    ``n_bits`` and ``rfdac`` are ``wifi_rfdac``'s (the DAC's resolution and
+    its full configuration); every other keyword is forwarded to
+    ``nr_dtc``, which sets the clock, the RF frequency and the LO (FR2:
+    the -100 dBc/Hz @ 1 MHz mmWave LO).  Grid and clock as in
+    ``nr_outphasing``.
+    """
+    return _rfdac_on(nr_dtc(bw=bw, **kw), n_bits, rfdac)

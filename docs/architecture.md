@@ -232,6 +232,8 @@ sibling checkout 因此钉 `08b9725`，`44cbcb3` 是它的祖先，靠 `fetch-de
   `ChainConfig.f_clock` / 预设 `update_oversampling` 把两者分开，提高 `oversampling` 只换网格
   （ex22、`cairn/wideband-grid.md`）；outphasing / RF-DAC 2026-12-11 起同样分开（三者共用
   `chain.hold_onto_grid`），只有双抽头 FIR 链的时钟仍是它的网格。
+  WiFi 预设的时钟按 WiFi 计划（BW × 4），NR 预设（`nr_dtc` / `nr_outphasing` / `nr_rfdac`）按 FFT 网格
+  （FFT × SCS × 4）；突发不在链的计划上时 `chain.clock_hold` 拒绝并指明该用哪个预设。
 - 各制式 mask/SEM 是**工程化模板**（`source="stylized"`），不是认证限值；
   `MaskSpec.is_conformance` 为此存在。
 - RX 频段的相位噪声是解析预算（`metrics/rxband.py`），在时域引擎够得着的范围内与它对过

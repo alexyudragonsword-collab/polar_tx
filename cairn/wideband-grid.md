@@ -5,7 +5,7 @@ summary: "宽带链的 oversampling 曾同时是仿真网格和 DTC/DPA 更新�
 tags: [polartx, 宽带, 采样网格, 更新时钟, zoh, aclr, mask, evm, array_tx]
 contains: [decision, pitfall, lesson, experience]
 created: "2026-11-16"
-updated: "2026-12-11（B8：outphasing / RF-DAC 也分开了）"
+updated: "2026-12-24（NR 上的 outphasing / RF-DAC：时钟在 FFT 网格上）"
 related: [adpll-event-engine.md, history-inventory.md]
 authoring_mode: ai_generated
 ---
@@ -188,6 +188,27 @@ E1 只分开了极坐标链。这两个拓扑现在用同一个定义（`chain.h
   ACLR 用固定 4096 点。
 - **还没分开的**：双抽头 FIR 预设（osr 50 是它的硬件速率，时钟就是网格）。
 
+## NR 上的 outphasing / RF-DAC：时钟要在 FFT 网格上（2026-12-24，array_tx E2，decision / pitfall）
+
+- **坑**：B8 给 `wifi_outphasing` / `wifi_rfdac` 定了 4× 时钟，时钟按 WiFi 计划（BW × 4）。当时只验了 WiFi 突发。
+  NR 突发在 FFT 网格上（FFT × SCS × os），与 BW × os 之比在 NR 表的 6 种组合上都是 **1.2288**，不是整数保持，
+  `clock_hold` 拒绝。array_tx 正是拿这两个预设跑 NR 突发的，重新 pin 后 12 条测试红，靠 `update_oversampling=None` 绕过。
+  "默认网格逐位不变"只对预设自己的突发成立——换一种突发就要问时钟在不在它的计划上。
+- **决定**（用户选 A）：加 `nr_outphasing` / `nr_rfdac`，建在 `nr_dtc` 上（它本来就把时钟设在 FFT 网格上）；
+  WiFi 版与 NR 版共用 `_outphasing_on` / `_rfdac_on`。界面这次不加条目。只改 docstring 的方案 B 没选：
+  那样 NR 上仍然没有"时钟固定、只换网格"的读法。
+- **量到的**（`tests/test_grid.py`，ex22 的 NR 两行）：
+  - os 4 上与"WiFi 预设 + 时钟随网格"逐位相同（FR1 100 MHz / FR2 400 MHz × 噪声开关）。
+  - 噪声关，os 16 = os 4 的输出保持 4 个样点（1e-12 以内，outphasing 是舍入）；数字侧（θ、I/Q 码）逐位相同。
+  - FR2 400 MHz，读法 P，os 4 − os 16：outphasing ACLR1 0.66 / 0.52（噪声关 / 开）、ACLR2 2.39 / 2.13；
+    RF-DAC ACLR1 0.55 / 0.41、ACLR2 2.33 / 1.73；os 32 − os 16 都在 0.11 dB 以内。per-tone EVM 0.00。
+  - 读法 T 在 NR 上每档仍变好：outphasing 噪声关 ACLR1 −60.4 / −68.3 / −76.9 / −85.8（os 4 / 8 / 16 / 32）。
+- **改坏检查**：在副本上改坏 15 种，15 种都红——两个 NR 预设各自建回 WiFi 计划 / 把时钟绑回网格、RF-DAC 链丢掉时钟、
+  `nr_dtc` 的时钟按 BW 定、`n_bits` 或 `combiner` 不透传、DAC 不取计划的载波或 LO、`clock_hold` 把分数保持四舍五入、
+  报错里不提 NR 预设、选型器在 NR 下仍给 `wifi_*`（两个拓扑各一种）、新预设不导出。其中"DAC 不取计划的 LO"和
+  "`nr_dtc` 按 BW 定时钟"是原有测试抓到的。
+- **顺带发现**：per-tone EVM 的"os 4 已收敛"只在 8 符号以上成立，见 ROADMAP B10。
+
 ## 教训（lesson）
 
 - **先问一个参数控制了几样东西**。array_tx 把 os 当成纯网格是合理的默认，本库的 os 却兼任硬件时钟；收敛研究在两个读法下
@@ -200,6 +221,8 @@ E1 只分开了极坐标链。这两个拓扑现在用同一个定义（`chain.h
   变成读法 P（os 4 的数逐位不变，os 8/16 的数会动，见上面 issue 复现的前后对照）；outphasing / RF-DAC 仍是时钟随网格
   （**2026-12-11 起也是读法 P**：再重新 pin 后这两个预设 os > 4 的数会动，`update_oversampling=None` 回到旧行为）。
   它的 `CONVERGED_OVERSAMPLING = 16` 对读法 P 仍成立（ACLR / 可见带 / EVM），但"os ≥ 16 不挂免责"漏了全幅模板。
+  **2026-12-24**：它在 NR 上用这两个预设时时钟不在计划上（上面一节），现用 `update_oversampling=None`；
+  `nr_outphasing` / `nr_rfdac` 在 os 4 上与它现在的结果逐位相同，os > 4 上差 3–7 dB 的 ACLR1（它跟不跟由它定）。
 - dsp_ip：vendor 的是 `export/rtl.py`、`rtl_vectors.py`、`cal/dp_cal_fixed.py`，金向量用 `wifi_waveform` 默认 os，
   不读预设；43 个导出文件逐字节相同。
 - fmcw_radar：只用 ADPLL，不受影响。

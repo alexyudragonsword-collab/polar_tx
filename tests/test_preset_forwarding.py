@@ -73,3 +73,44 @@ def test_named_params_actually_take_effect():
     dc = c.tx.run(w2, noise=False, seed=1).evm()["devm_pct"]
     dd = d.tx.run(w2, noise=False, seed=1).evm()["devm_pct"]
     assert dd > dc * 1.5
+
+
+@pytest.mark.parametrize("nr", [P.nr_outphasing, P.nr_rfdac],
+                         ids=lambda f: f.__name__)
+def test_the_nr_topology_presets_forward_to_nr_dtc(nr):
+    """nr_outphasing / nr_rfdac take nr_dtc's keywords, named or not: the
+    numerology sets the rate and the clock, the band sets the carrier and
+    the LO, and a keyword nr_dtc does not know is refused, not dropped."""
+    p = nr(bw=100e6, scs=120e3)                      # 1024-FFT at 120 kHz
+    assert p.fs_bb == 1024 * 120e3 * 4 == p.make_waveform(n_symbols=1).fs
+    fr2 = nr(bw=200e6)
+    ref = P.nr_dtc(bw=200e6).tx.phasemod.cfg
+    got = fr2.polar_tx.phasemod.cfg
+    assert got.fout == ref.fout == 28e9 and got.lo_pn == ref.lo_pn
+    assert got.lo_pn.pn_dbchz == -100.0              # the FR2 LO, not WiFi's
+    jit = nr(bw=100e6, jitter_rms_s=300e-15, range_ui=1.0)   # named, and via **kw
+    assert jit.polar_tx.phasemod.cfg.jitter_rms_s == 300e-15
+    assert jit.polar_tx.phasemod.cfg.range_ui == 1.0
+    with pytest.raises(TypeError):
+        nr(bw=100e6, no_such_knob=1)
+
+
+def test_nr_outphasing_takes_the_combiner_it_is_given():
+    """The combining network is the caller's, as in wifi_outphasing; left
+    out, it is the same Chireix default."""
+    from polartx.dpa.combiner import OutphasingCombiner
+    mine = OutphasingCombiner(mode="chireix")
+    assert P.nr_outphasing(combiner=mine).tx.combiner is mine
+    a, b = P.nr_outphasing().tx.combiner, P.wifi_outphasing().tx.combiner
+    assert a is not mine and a.mode == b.mode == "chireix"
+
+
+def test_nr_rfdac_takes_the_plan_from_nr_dtc_and_the_dac_from_its_own_knobs():
+    """The DAC sits on the plan's carrier with the plan's LO; n_bits is the
+    DAC's resolution and does not reach the polar reference's DTC."""
+    p = P.nr_rfdac(bw=400e6, n_bits=8)
+    dac, pm = p.tx.rfdac.cfg, p.polar_tx.phasemod.cfg
+    assert dac.n_bits == 8 and pm.n_bits == 11
+    assert dac.fout == pm.fout == 28e9 and dac.lo_pn == pm.lo_pn
+    assert p.tx.cfg.f_clock == p.polar_tx.cfg.f_clock == 4096 * 120e3 * 4
+
