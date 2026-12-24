@@ -2,6 +2,18 @@
 
 本文件按倒序记录实质性进展——最新的一条在这行下面。每条保持简短，只写摘要和指针；结论沉淀进 `cairn/<topic>.md`。
 
+## 2026-12-24 · 两个下游都跟完了 re-pin；fmcw_radar 独立确认了两份读数
+
+- array_tx#17 由它的 #18 关闭（pin `bc18640`，它自己量的指纹 358 / 358，与副本上量的一致）。NR 时钟的结论回在
+  polar_tx#22，它还没动作。
+- fmcw_radar#68：它的 PR #69（0.2.46）合并后请我们关，已回复并关闭。它在 fref 100 MHz 的环路、真斜坡上量到：
+  参考网格上的曲线连起来读，对 `pn_breakdown` 的量化两项 ≤ 0.8 dB，对 `pn_sampled` 差到 41 dB（110 MHz）。
+- `dco_quant` 的白假设在斜坡下：它的环路上分辨不出（占记录的 0.27 %），ROADMAP B3 没有新数据点。
+- **更正**：前一条记录里"文件路径检测 SNR +1.10 dB"是中间状态，它把导出改成整条之后是 0.12 dB。
+- **更正**：我给用户和 fmcw_radar#68 的回复里先写了"与 `pn_sampled` 差 6–40 dB"，25 / 40 MHz 处其实是 1.3 / 4.5 dB；
+  回复已改成"从 1.3 dB 拉开到 41 dB"。
+- 见 `cairn/rxband-noise.md`「fmcw_radar 跟完之后量到的」。
+
 ## 2026-12-24 · NR 上的 outphasing / RF-DAC：`nr_outphasing` / `nr_rfdac`（array_tx E2）
 
 - 先给方案与估算（scratch 里用组合把方案原型跑了一遍），用户选 A、界面不加。
